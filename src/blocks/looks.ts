@@ -96,7 +96,7 @@ export class Looks {
 
     const parts = partsFor(block.namespace, block.path, state);
     if (parts) {
-      for (const { model, transform, color } of parts) {
+      for (const { model, transform, color, flat } of parts) {
         // Addons with their own kind of a machine often have their own parts for it.
         const own = `${block.namespace}:block/${block.path}/${model.slice(model.lastIndexOf('/') + 1)}`;
         const used = [own, model].find((m) => this.models.exists(m));
@@ -105,7 +105,7 @@ export class Looks {
         this.baker.bake(this.models.get(used), transform, false, out);
         for (let i = start; i < out.length; i++) {
           // Moving parts are drawn on their own in the game: nothing hides or darkens them.
-          out[i] = { ...out[i], cull: -1, ao: false, color: color ?? out[i].color };
+          out[i] = { ...out[i], cull: -1, ao: false, color: color ?? out[i].color, shade: out[i].shade && !flat };
         }
       }
     } else if (block.namespace !== 'minecraft' && block.namespace !== 'create' && refs.length === 1 && block.blockstates?.exclusive) {

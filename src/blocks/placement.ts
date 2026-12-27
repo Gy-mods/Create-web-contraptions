@@ -65,6 +65,9 @@ export function placementState(block: Block, { look, face, height }: Placement):
   if (has('attachment')) set('attachment', onSide ? 'single_wall' : surface);
   if (has('hanging')) set('hanging', String(face === DOWN));
   if (has('ceiling')) set('ceiling', String(face === DOWN));
+  if (has('on_floor')) set('on_floor', String(face === UP || (onSide && look[1] <= 0)));
+  // Some blocks start out powered, but nothing here gives them a signal.
+  if (has('powered', 'false')) set('powered', 'false');
   if (has('vertical_direction') && !onSide) set('vertical_direction', face === UP ? 'up' : 'down');
   if (has('shape', 'north_south')) set('shape', axisOf(ahead) === 'z' ? 'north_south' : 'east_west');
   if (has('rotation', '15')) {
@@ -115,8 +118,9 @@ function placeCreate(state: Record<string, string>, block: Block, { ahead, neare
     // Says along which of its two possible axes a block with a facing takes its shaft.
     const facing = DIRECTION_NAMES.indexOf(state.facing as (typeof DIRECTION_NAMES)[number]) as Direction;
     const alongX = axisOf(ahead) === 'x';
-    const gauge = /ometer$|gauge$/.test(block.path);
-    set('axis_along_first', String(facing >= 0 && axisOf(facing) === 'y' ? alongX !== gauge : axisOf(facing) === 'z'));
+    const across = /ometer$|gauge$|handle$|rope_(winch|connector)$|rockcutting_wheel$|velocity_sensor$/.test(block.path);
+    if (/directional_gearshift$/.test(block.path)) set('axis_along_first', String(alongX !== (axisOf(nearest) === 'y')));
+    else set('axis_along_first', String(facing >= 0 && axisOf(facing) === 'y' ? alongX !== across : axisOf(facing) === 'z'));
     if (has('flipped')) set('flipped', String(axisOf(facing) === 'y' && isPositive(ahead)));
   }
   if (has('double_face')) {
@@ -125,7 +129,8 @@ function placeCreate(state: Record<string, string>, block: Block, { ahead, neare
   }
   if (has('target', 'wall')) {
     set('target', nearest === UP ? 'floor' : nearest === DOWN ? 'ceiling' : 'wall');
-    set('facing', DIRECTION_NAMES[axisOf(nearest) === 'y' ? ahead : opposite(ahead)]);
+    const away = axisOf(nearest) === 'y' && !/optical_sensor$/.test(block.path);
+    set('facing', DIRECTION_NAMES[away ? ahead : opposite(ahead)]);
   }
   if (has('face') && !onSide) {
     // These sit on floors and ceilings turned one way or the other, unlike vanilla buttons.

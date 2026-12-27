@@ -16,11 +16,16 @@ export interface MeshSource {
   look(cell: Cell, x: number, y: number, z: number): Look;
 }
 
+/** A texture coordinate as a 16 bit number. */
+const share = (uv: number): number => Math.round(Math.min(1, Math.max(0, uv)) * 65535);
+
 /** Growing vertex buffers for one geometry. */
 export class FaceBuffer {
   private position = new Float32Array(1024 * 12);
   private normal = new Int8Array(1024 * 16);
   private uv = new Float32Array(1024 * 8);
+  /** The part of the texture a face shows: lowest and highest u and v. */
+  private bounds = new Uint16Array(1024 * 16);
   private color = new Uint8Array(1024 * 16);
   private sprite = new Float32Array(1024 * 4);
   private index = new Uint32Array(1024 * 6);
@@ -39,6 +44,13 @@ export class FaceBuffer {
     let cx = 0;
     let cy = 0;
     let cz = 0;
+    let [lowU, lowV, highU, highV] = [1, 1, 0, 0];
+    for (let i = 0; i < 8; i += 2) {
+      if (uv[i] < lowU) lowU = uv[i];
+      if (uv[i] > highU) highU = uv[i];
+      if (uv[i + 1] < lowV) lowV = uv[i + 1];
+      if (uv[i + 1] > highV) highV = uv[i + 1];
+    }
     for (let i = 0; i < 4; i++) {
       const v = n * 4 + i;
       const px = pos[i * 3] + x;
@@ -53,6 +65,10 @@ export class FaceBuffer {
       for (let a = 0; a < 3; a++) this.normal[v * 4 + a] = normal[a] * 127;
       this.uv[v * 2] = uv[i * 2];
       this.uv[v * 2 + 1] = uv[i * 2 + 1];
+      this.bounds[v * 4] = share(lowU);
+      this.bounds[v * 4 + 1] = share(lowV);
+      this.bounds[v * 4 + 2] = share(highU);
+      this.bounds[v * 4 + 3] = share(highV);
       for (let c = 0; c < 3; c++) this.color[v * 4 + c] = Math.min(255, Math.round(light[i] * tint[c] * 255));
       this.color[v * 4 + 3] = solid ? 255 : 0;
       this.sprite[v] = sprite;
@@ -64,7 +80,7 @@ export class FaceBuffer {
   }
 
   private grow(): void {
-    const twice = <T extends Float32Array | Uint8Array | Int8Array | Uint32Array>(a: T): T => {
+    const twice = <T extends Float32Array | Uint8Array | Int8Array | Uint16Array | Uint32Array>(a: T): T => {
       const b = new (a.constructor as new (n: number) => T)(a.length * 2);
       b.set(a);
       return b;
@@ -72,6 +88,7 @@ export class FaceBuffer {
     this.position = twice(this.position);
     this.normal = twice(this.normal);
     this.uv = twice(this.uv);
+    this.bounds = twice(this.bounds);
     this.color = twice(this.color);
     this.sprite = twice(this.sprite);
     this.index = twice(this.index);
@@ -84,6 +101,7 @@ export class FaceBuffer {
     g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, vertices * 3), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, vertices * 4), 4, true));
     g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, vertices * 2), 2));
+    g.setAttribute('bounds', new THREE.BufferAttribute(this.bounds.slice(0, vertices * 4), 4, true));
     g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, vertices * 4), 4, true));
     g.setAttribute('sprite', new THREE.BufferAttribute(this.sprite.slice(0, vertices), 1));
     g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.count * 6), 1));

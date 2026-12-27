@@ -24,6 +24,7 @@ const KNOWN_VALUES: Record<string, string[][]> = {
   attachment: [['floor', 'ceiling', 'single_wall', 'double_wall']],
   leaves: [['none', 'small', 'large']],
   tilt: [['none', 'unstable', 'partial', 'full']],
+  section: [['front', 'middle', 'end', 'single']],
 };
 const SIDES = new Set(['north', 'east', 'south', 'west']);
 

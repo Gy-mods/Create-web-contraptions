@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { State } from '../model/blockstates';
 import {
-  DIRECTIONS, DIRECTION_NAMES, DOWN, EAST, NORMALS, NORTH, SOUTH, UP, WEST, axisOf, clockwise, counterClockwise, directionFromName, directionsOf,
-  opposite, type Axis, type Direction, type Vec3,
+  DIRECTIONS, DIRECTION_NAMES, DOWN, EAST, NORMALS, NORTH, SOUTH, UP, WEST, axisOf, clockwise, counterClockwise, directionFromName, directionsOf, opposite,
+  type Axis, type Direction, type Vec3,
 } from '../model/directions';
 import { IDENTITY, centered, chain, multiply, rotateTo, rotationX, rotationY, rotationZ, translation, type Mat } from '../model/mat';
+import {
+  cog, crossAxis, fromSouth, halfShaft, heading, part, plateOn, shaft, sideAxis, southUp, turnY, upTo, upright, type Part, type Rule, type RuleTable,
+} from './partTools';
+import { AERONAUTICS_RULES, isAeronautics } from './partsAeronautics';
 import type { Property } from './properties';
 import { DYES } from './templates';
 
@@ -16,62 +20,6 @@ import { DYES } from './templates';
  * Rules match by name, so addon variants such as `brass_encased_shaft` get their parts as well.
  */
 
-export interface Part {
-  /** Model id, for example `create:block/shaft_half`. */
-  model: string;
-  transform: Mat;
-  color?: Vec3;
-}
-
-/** What a rule can ask about the block it applies to. */
-interface Context {
-  state: State;
-  path: string;
-  /** The `facing` property, or north. */
-  facing: Direction;
-  axis: Axis;
-}
-
-type Rule = (c: Context) => Part[];
-
-/** Turn around the vertical axis that takes south to a horizontal direction. */
-function heading(d: Direction): number {
-  return d === NORTH ? 180 : d === EAST ? 90 : d === WEST ? -90 : 0;
-}
-
-/** Tilt that takes south to a vertical direction. */
-function pitch(d: Direction): number {
-  return d === UP ? -90 : d === DOWN ? 90 : 0;
-}
-
-const part = (name: string, transform: Mat = IDENTITY, color?: Vec3): Part => ({ model: `create:block/${name}`, transform, color });
-const turnY = (degrees: number): Mat => centered(rotationY(degrees));
-
-/** For models made facing south. */
-const fromSouth = (d: Direction): Mat => centered(rotateTo(SOUTH, d));
-/** For models made upright, aligned with the positive end of an axis. */
-const upright = (axis: Axis): Mat => centered(rotateTo(UP, directionsOf(axis)[1]));
-/** For models made facing south that keep their top side up. */
-const southUp = (d: Direction): Mat => centered(multiply(rotationY(heading(d)), rotationX(pitch(d))));
-/** For models made facing up that lean over to a side. */
-const upTo = (d: Direction): Mat => centered(multiply(rotationY(heading(d)), rotationX(pitch(d) + 90)));
-
-const shaft = (axis: Axis): Part => part('shaft', upright(axis));
-const halfShaft = (d: Direction): Part => part('shaft_half', fromSouth(d));
-const cog = (axis: Axis, large = false): Part => part(large ? 'large_cogwheel_shaftless' : 'cogwheel_shaftless', upright(axis));
-
-/** The shaft axis of blocks with a facing and `axis_along_first`. */
-function crossAxis({ facing, state }: Context): Axis {
-  const first = state.axis_along_first === 'true';
-  switch (axisOf(facing)) {
-    case 'x': return first ? 'y' : 'z';
-    case 'y': return first ? 'x' : 'z';
-    default: return first ? 'x' : 'y';
-  }
-}
-
-const sideAxis = (d: Direction): Axis => axisOf(clockwise(d));
-
 /** Four strips of cloth, as in funnels and tunnels. */
 function flaps(model: string, side: Direction, offset: number): Part[] {
   return [0, 1, 2, 3].map((i) => part(model, multiply(turnY(heading(opposite(side))), translation((0.075 - 3.05 * i) / 16, 0, offset))));
@@ -80,14 +28,7 @@ function flaps(model: string, side: Direction, offset: number): Part[] {
 /** The dim red of an indicator that is off. */
 const UNLIT: Vec3 = [0x2c / 255, 0x03 / 255, 0];
 
-const bearing = (top: string): Rule => ({ facing }) => {
-  const lean = rotationX(-90 - pitch(facing));
-  const flat = axisOf(facing) !== 'y';
-  return [
-    halfShaft(opposite(facing)),
-    part(top, centered(flat ? multiply(rotationY(heading(opposite(facing))), lean) : lean)),
-  ];
-};
+const bearing = (top: string): Rule => ({ facing }) => [halfShaft(opposite(facing)), part(top, plateOn(facing))];
 
 const gauge = (kind: string): Rule => (c) => {
   const axis = crossAxis(c);
@@ -276,7 +217,7 @@ const burner: Rule = ({ state, facing }) => {
 };
 
 /** First match wins. Names are matched without the namespace. */
-const RULES: [RegExp, Rule][] = [
+const RULES: RuleTable = [
   [/(^|_)creative_motor$/, ({ facing }) => [halfShaft(facing)]],
   [/(^|_)gearbox$/, ({ axis }) => DIRECTIONS.filter((d) => axisOf(d) !== axis).map(halfShaft)],
   [/_encased_shaft$|(^|_)(encased_chain_drive|adjustable_chain_gearshift)$/, ({ axis }) => [shaft(axis)]],
@@ -398,11 +339,13 @@ export function hiddenProperties(namespace: string, path: string): Property[] {
   return namespace === 'create' ? (HIDDEN_PROPERTIES.find(([test]) => test.test(path))?.[1] ?? []) : [];
 }
 
-/** The code-drawn parts of a block, or null when there is no rule for it. */
+/** The code-drawn parts of a block, or null when nothing is known about it. */
 export function partsFor(namespace: string, path: string, state: State): Part[] | null {
   if (namespace === 'minecraft') return null;
-  const rule = RULES.find(([test]) => test.test(path));
-  if (!rule) return null;
+  const exact = isAeronautics(namespace) ? AERONAUTICS_RULES.find(([test]) => test.test(path)) : undefined;
+  const rule = exact ?? RULES.find(([test]) => test.test(path));
+  // All of Aeronautics is in its table, so what is not there has no parts.
+  if (!rule) return isAeronautics(namespace) ? [] : null;
   const d = directionFromName(state.facing);
   const axis = (state.axis as Axis | undefined) ?? 'y';
   return rule[1]({ state, path, facing: d < 0 ? NORTH : (d as Direction), axis });

@@ -8,11 +8,13 @@ uniform sampler2D uSprites;
 uniform float uLift;
 
 in vec4 color;
+in vec4 bounds;
 in float sprite;
 
 out vec2 vUv;
 out vec4 vColor;
 flat out vec4 vRect;
+flat out vec4 vBounds;
 flat out vec3 vNext;
 
 void main() {
@@ -22,6 +24,7 @@ void main() {
   vRect = texelFetch(uSprites, at, 0);
   vNext = texelFetch(uSprites, at + ivec2(0, 1), 0).xyz;
   vUv = uv;
+  vBounds = bounds;
   vColor = color;
   // Previews are drawn a hair larger so they never flicker against the blocks behind them.
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * uLift, 1.0);
@@ -36,6 +39,7 @@ uniform float uOpacity;
 in vec2 vUv;
 in vec4 vColor;
 flat in vec4 vRect;
+flat in vec4 vBounds;
 flat in vec3 vNext;
 
 out vec4 outColor;
@@ -52,9 +56,12 @@ void main() {
   vec2 spread = clamp(abs(dx) + abs(dy), 1e-5, 1.0);
   vec2 p = seam + clamp((texel - seam) / spread, -0.5, 0.5);
 
-  // Stay inside the sprite, further inside the more the atlas is shrunk.
-  vec2 inset = min(vec2(0.5 * exp2(ceil(level))), size * 0.5);
-  p = clamp(p, inset, size - inset);
+  // Stay on the pixels that belong to this face, further inside the more the atlas is shrunk.
+  // Otherwise the pixels next to them in the texture would show as a thin line along the edge.
+  vec2 low = min(floor(vBounds.xy * size + 0.02), size - 1.0);
+  vec2 high = max(low + 1.0, ceil(vBounds.zw * size - 0.02));
+  vec2 inset = min(vec2(0.5 * exp2(ceil(level))), (high - low) * 0.5);
+  p = clamp(p, low + inset, high - inset);
 
   vec4 texture0 = textureLod(uAtlas, (vRect.xy + p) / uAtlasSize, level);
   if (vNext.z > 0.0) texture0 = mix(texture0, textureLod(uAtlas, (vNext.xy + p) / uAtlasSize, level), vNext.z);

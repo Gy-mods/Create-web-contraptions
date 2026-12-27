@@ -17,7 +17,7 @@ export interface Surroundings {
   squares?: Map<number, Square>;
 }
 
-type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'container' | 'pillar' | 'liquid' | 'none';
+type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'container' | 'pillar' | 'liquid' | 'auger' | 'nameplate' | 'none';
 
 const kinds = new WeakMap<Block, Kind>();
 
@@ -53,6 +53,8 @@ function classify(block: Block): Kind {
   if (has('large') || (has('shape', 'window') && (has('top') || has('positive'))) || /accumulator$/.test(path)) return 'container';
   if (/(^|_)pillar$/.test(path) && has('axis')) return 'pillar';
   if (/^minecraft:(water|lava)$/.test(id)) return 'liquid';
+  if (has('section', 'middle') && has('axis')) return 'auger';
+  if (has('position', 'middle') && has('facing')) return 'nameplate';
   return 'none';
 }
 
@@ -127,6 +129,29 @@ function connections(cell: Cell, p: Position, around: Surroundings): Record<stri
       return containerState(cell, p, around);
     case 'pillar':
       return { _group: rowThrough(cell, p, cell.state.axis as Axis, around).join(' ') };
+    case 'auger': {
+      const [back, forth] = directionsOf(cell.state.axis as Axis).map((d) => {
+        const n = neighbour(d);
+        return n?.block === cell.block && n.state.axis === cell.state.axis;
+      });
+      const state: Record<string, string> = { section: back ? (forth ? 'middle' : 'front') : forth ? 'end' : 'single' };
+      // Augers get a bracket where a funnel is attached or a chute ends.
+      for (const d of DIRECTIONS) {
+        const name = DIRECTION_NAMES[d];
+        if (!cell.block.property(name)) continue;
+        const n = neighbour(d);
+        const funnel = !!n && /funnel$/.test(n.block.path) && n.state.facing === name;
+        state[name] = String(funnel || (axisOf(d) === 'y' && n?.block.id === 'create:chute'));
+      }
+      return state;
+    }
+    case 'nameplate': {
+      const [left, right] = [clockwise(facingOf(cell)), counterClockwise(facingOf(cell))].map((d) => {
+        const n = neighbour(d);
+        return n?.block === cell.block && n.state.facing === cell.state.facing;
+      });
+      return { position: left ? (right ? 'middle' : 'right') : right ? 'left' : 'single' };
+    }
     case 'liquid':
       return { _deep: String(neighbour(UP)?.block === cell.block) };
     case 'pipe':
@@ -187,7 +212,7 @@ function wallState(cell: Cell, p: Position, around: Surroundings, joins: (d: Dir
   return { north: n, east: e, south: s, west: w, up: String(cell.block.property('up') ? post : false) };
 }
 
-const REDSTONE = /^(redstone_(wire|torch|wall_torch|block|link)|repeater|comparator|observer|lever|target|daylight_detector|tripwire_hook|trapped_chest|lectern|detector_rail|lightning_rod|calibrated_sculk_sensor|sculk_sensor|(\w+_)?(button|pressure_plate)|analog_lever|pulse_\w+|powered_latch|powered_toggle_latch|redstone_contact|linked_transmitter)$/;
+const REDSTONE = /^(redstone_(wire|torch|wall_torch|block|link)|repeater|comparator|observer|lever|target|daylight_detector|tripwire_hook|trapped_chest|lectern|detector_rail|lightning_rod|calibrated_sculk_sensor|sculk_sensor|(\w+_)?(button|pressure_plate)|analog_lever|pulse_\w+|powered_latch|powered_toggle_latch|redstone_contact|linked_transmitter|redstone_(inductor|accumulator))$/;
 
 function wireState(p: Position, around: Surroundings): Record<string, string> {
   const above = around.at(step(p, UP));
@@ -199,7 +224,7 @@ function wireState(p: Position, around: Surroundings): Record<string, string> {
     if (n && open && around.isFullSide(n, UP) && isWire(around.at(step(side, UP)))) return around.isFullSide(n, opposite(d)) ? 'up' : 'side';
     if (n && REDSTONE.test(n.block.path)) {
       // Repeaters only join at their front and back.
-      if (/^(repeater|comparator|pulse_\w+|powered_\w+)$/.test(n.block.path)) return axisOf(facingOf(n)) === axisOf(d) ? 'side' : 'none';
+      if (/^(repeater|comparator|pulse_\w+|powered_\w+|redstone_(inductor|accumulator))$/.test(n.block.path)) return axisOf(facingOf(n)) === axisOf(d) ? 'side' : 'none';
       return 'side';
     }
     if ((!n || !around.isFullSide(n, UP)) && isWire(around.at(step(side, DOWN)))) return 'side';

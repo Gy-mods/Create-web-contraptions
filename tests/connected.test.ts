@@ -15,11 +15,12 @@ type Sides = Partial<Record<'up' | 'down' | 'left' | 'right', boolean>>;
 const BORDER: Rgba = [250, 200, 80, 255];
 const INSIDE: Rgba = [60, 40, 30, 255];
 
-/** A sheet of pictures with a border on every side that is not open. */
-function sheet(perRow: number, open: (n: number) => Sides, inside = INSIDE): Uint8Array {
+/** A sheet of pictures with a border on every side that is not open. Null leaves a gap. */
+function sheet(perRow: number, open: (n: number) => Sides | null, inside = INSIDE): Uint8Array {
   const size = perRow * 16;
   return makePng(size, size, 8, 6, Array.from({ length: size }, (_, y) => [0, ...Array.from({ length: size }, (_, x): Rgba => {
     const o = open(Math.floor(y / 16) * perRow + Math.floor(x / 16));
+    if (!o) return [0, 0, 0, 0];
     const [u, v] = [x % 16, y % 16];
     return (u < 2 && !o.left) || (u > 13 && !o.right) || (v < 2 && !o.up) || (v > 13 && !o.down) ? BORDER : inside;
   }).flat()]));
@@ -51,6 +52,9 @@ const ADDON = pack({
   // A sheet that has nothing to do with the texture it is named after.
   'assets/gears/textures/block/odd.png': solidPng(16, [255, 255, 255, 255]),
   'assets/gears/textures/block/odd_connected.png': sheet(8, none),
+  // This one has no picture for two in a row.
+  'assets/gears/textures/block/gappy.png': sheet(1, none),
+  'assets/gears/textures/block/gappy_connected.png': sheet(8, (n) => (n === 8 ? null : {})),
   'assets/gears/textures/block/tank.png': sheet(1, none),
   'assets/gears/textures/block/tank_connected.png': sheet(4, none),
   'assets/gears/textures/block/box_small.png': sheet(1, none),
@@ -61,6 +65,7 @@ const ADDON = pack({
   'assets/gears/models/block/tall_window.json': cube('gears:block/tall_window', 'minecraft:block/plain'),
   'assets/gears/models/block/layered.json': cube('gears:block/layered'),
   'assets/gears/models/block/odd.json': cube('gears:block/odd'),
+  'assets/gears/models/block/gappy.json': cube('gears:block/gappy'),
   'assets/gears/models/block/tank.json': cube('gears:block/tank'),
   'assets/gears/models/block/box.json': cube('gears:block/box_small'),
 
@@ -70,6 +75,7 @@ const ADDON = pack({
   'assets/gears/blockstates/tall_window.json': always('gears:block/tall_window'),
   'assets/gears/blockstates/layered.json': always('gears:block/layered'),
   'assets/gears/blockstates/odd.json': always('gears:block/odd'),
+  'assets/gears/blockstates/gappy.json': always('gears:block/gappy'),
   'assets/gears/blockstates/tank.json': { variants: Object.fromEntries(flags.flatMap((b) => shapes.flatMap((s) => flags.map((t) => [`bottom=${b},shape=${s},top=${t}`, { model: 'gears:block/tank' }])))) },
   'assets/gears/blockstates/vault.json': { variants: Object.fromEntries(['x', 'z'].flatMap((a) => flags.map((l) => [`axis=${a},large=${l}`, { model: 'gears:block/box', y: a === 'x' ? 90 : 0 }]))) },
 });
@@ -93,11 +99,15 @@ describe('blocks that join into larger ones', () => {
     // Through the editor, so that the neighbours find out.
     (editor as unknown as { commit(plan: Map<number, typeof cell>): void }).commit(new Map([[keyOf(x, y, z), cell]]));
   };
-  /** The number of the picture on a side of a block, or null when it does not take part. */
-  const picture = (x: number, y: number, z: number, side: Direction = SOUTH): number | null => {
+  const textureOf = (x: number, y: number, z: number, side: Direction = SOUTH): string => {
     const cell = world.get(x, y, z)!;
     const face = game.looks.get(cell.block, cell.state).faces.find((f) => f.side === side)!;
-    return face.connection ? Number(joinedTexture(face.connection, cell, x, y, z, source).split('#')[1]) : null;
+    return face.connection ? joinedTexture(face.connection, cell, x, y, z, source) : face.texture;
+  };
+  /** The number of the picture on a side of a block, or null when it has its normal texture. */
+  const picture = (x: number, y: number, z: number, side: Direction = SOUTH): number | null => {
+    const [, n] = textureOf(x, y, z, side).split('#');
+    return n === undefined ? null : Number(n);
   };
   const at = (x: number, y: number, z: number): string => {
     const { block, state: { _group, ...state } } = world.get(x, y, z)!;
@@ -160,6 +170,12 @@ describe('blocks that join into larger ones', () => {
   it('leaves out sheets that do not belong to the texture', () => {
     put('odd', 0, 0, 0);
     expect(picture(0, 0, 0)).toBeNull();
+  });
+
+  it('keeps the normal texture where a sheet has a gap', () => {
+    put('gappy', 0, 0, 0);
+    put('gappy', 1, 0, 0);
+    expect([textureOf(0, 0, 0), textureOf(1, 0, 0)]).toEqual(['gears:block/gappy_connected#16', 'gears:block/gappy']);
   });
 
   it('hides everything between two windows, but nothing behind them', () => {

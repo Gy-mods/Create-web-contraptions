@@ -87,7 +87,7 @@ export class Sheets {
     // Vaults have one sheet for up to two blocks wide, and another one for three.
     if (state.large !== undefined && texture.endsWith('_small')) {
       const name = texture.replace(/small$/, state.large === 'true' ? 'large' : 'medium');
-      return this.textures.has(name) ? [this.sheet(name, 4, rectangle)] : [];
+      return this.textures.has(name) ? [this.sheet(texture, name, 4, rectangle)] : [];
     }
     // `horizontal_framed_glass` looks like `framed_glass` on its own, but its sides join differently.
     const cut = texture.lastIndexOf('/') + 1;
@@ -106,13 +106,19 @@ export class Sheets {
     let sheet = this.cache.get(key);
     if (sheet === undefined) {
       const found = this.textures.has(name) ? layoutOf(this.textures.get(texture), this.textures.get(name)) : null;
-      this.cache.set(key, (sheet = found && this.sheet(name, ...found)));
+      this.cache.set(key, (sheet = found && this.sheet(texture, name, ...found)));
     }
     return sheet;
   }
 
-  private sheet(name: string, size: number, layout: Layout): Sheet {
-    return { size, layout, picture: (n) => this.textures.picture(name, size, n) };
+  private sheet(texture: string, name: string, size: number, layout: Layout): Sheet {
+    const isSolid = (id: string): boolean => this.textures.get(id).transparency === 'solid';
+    const picture = (n: number): string => {
+      const id = this.textures.picture(name, size, n);
+      // Sheets have gaps where the game never needs a picture. A solid block must not get one of those.
+      return isSolid(texture) && !isSolid(id) ? texture : id;
+    };
+    return { size, layout, picture };
   }
 }
 

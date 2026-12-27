@@ -212,7 +212,7 @@ function cut(sheet: Texture, id: string, perRow: number, picture: number): Textu
     const from = ((Math.floor(y / height) * sheet.height + top + (y % height)) * sheet.width + left) * 4;
     pixels.set(sheet.pixels.subarray(from, from + width * 4), y * width * 4);
   }
-  return { ...sheet, id, width, height, pixels };
+  return { ...sheet, id, width, height, pixels, transparency: classify(pixels) };
 }
 
 function invisibleTexture(): Texture {

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+
+# Game and mod files belong to their makers and must never be committed.
+*.jar

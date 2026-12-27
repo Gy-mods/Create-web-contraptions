@@ -1,0 +1,28 @@
+{
+  "name": "create-web-contraptions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Build with Minecraft 1.21.1 and Create 6 blocks in your browser, and import Create addon jars.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "smol-toml": "^1.9.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "rolldown": "^1.6.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

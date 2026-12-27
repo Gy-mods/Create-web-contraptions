@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { MAX_SIZE, MIN_SIZE } from '../world/world';
+import { about } from './about';
 import { h, icon, type IconName } from './dom';
 
 export type Tool = 'place' | 'break' | 'wrench';
@@ -72,6 +73,7 @@ export class Toolbar {
     const help = h('div', { class: 'popover is-help', hidden: true },
       h('div', { class: 'popover-title' }, 'Controls'),
       h('dl', {}, ...(touch ? TOUCH_CONTROLS : CONTROLS).flatMap(([key, text]) => [h('dt', {}, key), h('dd', {}, text)])),
+      about(),
     );
 
     this.element = h('div', { class: 'toolbar', role: 'toolbar', aria: { label: 'Tools', orientation: 'vertical' } },

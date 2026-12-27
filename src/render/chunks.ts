@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import type { Look, Looks } from '../blocks/looks';
-import { positionOf, type Cell, type Position, type World } from '../world/world';
+import { positionOf, seedOf, type Cell, type Position, type World } from '../world/world';
 import type { Atlas } from './atlas';
 import { FaceBuffer, addBlock, type MeshSource } from './mesher';
 import type { BlockMaterial } from './materials';
@@ -12,13 +12,6 @@ interface Chunk {
   opaque: THREE.Mesh | null;
   translucent: THREE.Mesh | null;
   centers: Float32Array;
-}
-
-/** Pseudo-random but fixed number for a position, to vary grass and stone. */
-export function seedOf(x: number, y: number, z: number): number {
-  let h = Math.imul(x, 3129871) ^ Math.imul(z, 116129781) ^ y;
-  h = Math.imul(h, h) * 42317861 + Math.imul(h, 11);
-  return (h >>> 16) & 0x7fff;
 }
 
 /** Keeps the meshes of all blocks up to date, eight by eight by eight blocks at a time. */

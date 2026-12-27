@@ -9,6 +9,7 @@ This is the first version: a 3D block viewer and builder. Blocks do not do anyth
 ## What it can do
 
 - Place, break and turn any block. Blocks follow the game's rules: logs lie along the side you click, stairs form corners, fences and pipes join up, doors and beds have two halves.
+- Casings, glass and windows next to each other join into one surface, and tanks and vaults into one large tank or vault. This works for addons too.
 - Scroll through every block and every item on the right, search them, and filter by mod.
 - Import addon jars with the button in the Addons tab, or by dropping them on the page. Bundles with several mods inside work too.
 - Keeps your build, your addons and the game files on your device, so everything is still there next time.
@@ -35,7 +36,7 @@ Everything that a mod keeps in files works: blockstates, JSON and OBJ models, te
 
 - **Moving parts.** The site knows where Create's own shafts, press heads and saw blades go. For addons it looks at the item model, which usually shows the complete machine. Now and then a part is missing.
 - **Default states and turning.** These are guessed for addons. When a block faces the wrong way, use R or the wrench.
-- **Connected textures** are not drawn yet, so casings next to each other keep their borders.
+- **Joined textures** work for addons that name their sheets like Create does (`…_connected`). Textures made for the Fusion mod show without joining, and so do Create's copper roofs.
 
 ## Publishing on GitHub Pages
 
@@ -70,6 +71,6 @@ Copyright (C) 2026 Gy-mods
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either [version 3 of the License](LICENSE), or (at your option) any later version.
 
-The placement of Create's moving parts in `src/blocks/parts.ts` follows Create's own code, which is available under the MIT license, copyright (c) The Create Team / The Creators of Create. The font is [Jersey 10](https://fonts.google.com/specimen/Jersey+10), under the SIL Open Font License.
+The placement of Create's moving parts in `src/blocks/parts.ts` and the order of the pictures in `src/blocks/connected.ts` follow Create's own code, which is available under the [MIT license](LICENSES/Create.txt), copyright (c) The Create Team / The Creators of Create. The font is [Jersey 10](https://fonts.google.com/specimen/Jersey+10), under the SIL Open Font License.
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. Not affiliated with the Create team.

@@ -2,10 +2,10 @@
 import type { State } from '../model/blockstates';
 import {
   DIRECTIONS, DIRECTION_NAMES, DOWN, EAST, HORIZONTAL, NORTH, SOUTH, UP, WEST, axisOf, clockwise, counterClockwise, directionFromName,
-  opposite, type Axis, type Direction,
+  directionsOf, opposite, type Axis, type Direction,
 } from '../model/directions';
 import type { Cell, Position } from '../world/world';
-import { step } from '../world/world';
+import { keyOf, step } from '../world/world';
 import type { Block } from './library';
 
 /** What a block can find out about its surroundings. */
@@ -13,9 +13,11 @@ export interface Surroundings {
   at(p: Position): Cell | undefined;
   /** True when the neighbour's side is a complete square, so that things can attach to it. */
   isFullSide(cell: Cell, side: Direction): boolean;
+  /** Remembers how tanks and vaults are divided, for as long as no block changes. */
+  squares?: Map<number, Square>;
 }
 
-type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'none';
+type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'container' | 'pillar' | 'liquid' | 'none';
 
 const kinds = new WeakMap<Block, Kind>();
 
@@ -41,19 +43,22 @@ function classify(block: Block): Kind {
     if (has('north', 'true') && has('up', 'true')) return 'pipe';
     return 'straight-pipe';
   }
-  if (has('north', 'true') && has('west', 'true') && !has('up') && !has('down')) {
+  if (has('north', 'true') && has('west', 'true') && !has('down')) {
     if (/fence/.test(path)) return 'fence';
     if (/pane|bars|glass|mesh|lattice|grate/.test(path)) return 'pane';
   }
   if (has('shape', 'north_south') && has('shape', 'ascending_north')) return 'rail';
   if (/^minecraft:(trapped_)?chest$/.test(id)) return 'chest';
   if (has('snowy')) return 'ground';
+  if (has('large') || (has('shape', 'window') && (has('top') || has('positive'))) || /accumulator$/.test(path)) return 'container';
+  if (/(^|_)pillar$/.test(path) && has('axis')) return 'pillar';
+  if (/^minecraft:(water|lava)$/.test(id)) return 'liquid';
   return 'none';
 }
 
 /** Full blocks that fences, walls and panes still do not join. */
 const NEVER_JOINED = /leaves$|^(barrier|carved_pumpkin|jack_o_lantern|melon|pumpkin|(\w+_)?shulker_box)$/;
-const NOT_WOODEN = /^(nether_brick_fence)$/;
+const NOT_WOODEN = /^nether_brick_fence$|mesh_fence$/;
 
 /**
  * The state a block should have given its neighbours: which sides of a fence are joined, whether
@@ -118,6 +123,12 @@ function connections(cell: Cell, p: Position, around: Surroundings): Record<stri
       return railState(cell, p, around);
     case 'chest':
       return chestState(cell, p, around);
+    case 'container':
+      return containerState(cell, p, around);
+    case 'pillar':
+      return { _group: rowThrough(cell, p, cell.state.axis as Axis, around).join(' ') };
+    case 'liquid':
+      return { _deep: String(neighbour(UP)?.block === cell.block) };
     case 'pipe':
       return pipeState(cell, neighbour);
     case 'straight-pipe': {
@@ -289,4 +300,103 @@ function pipeState(cell: Cell, neighbour: (d: Direction) => Cell | undefined): R
     ...Object.fromEntries(DIRECTIONS.map((d) => [DIRECTION_NAMES[d], String(open.includes(d))])),
     _joined: joined.map((d) => DIRECTION_NAMES[d]).join(' '),
   };
+}
+
+/** True for blocks that merge into larger ones, so that one more can change all of them. */
+export function isMerging(block: Block): boolean {
+  return kindOf(block) === 'container' || kindOf(block) === 'pillar';
+}
+
+const isSame = (cell: Cell, other: Cell | undefined): boolean => other?.block === cell.block && other.state.axis === cell.state.axis;
+
+/** Where the row of equal blocks through a position starts and ends. Pillars only join pillars that match in both. */
+function rowThrough(cell: Cell, p: Position, axis: Axis, around: Surroundings): [number, number] {
+  const [back, forth] = directionsOf(axis).map((d) => {
+    let n = 0;
+    while (isSame(cell, around.at(step(p, d, n + 1)))) n++;
+    return n;
+  });
+  return [p[axis] - back, p[axis] + forth];
+}
+
+/** Tanks and vaults are at most this wide. */
+const MAX_WIDTH = 3;
+const MAX_TANK_LENGTH = 32;
+
+/** The cross-section of a tank or vault: its lowest corner in the two directions across the axis. */
+interface Square {
+  a: number;
+  b: number;
+  size: number;
+}
+
+/**
+ * Finds the square a tank or vault block belongs to. All touching blocks of the same kind in one
+ * layer are divided into the largest squares possible.
+ */
+function squareAt(cell: Cell, p: Position, axis: Axis, around: Surroundings): Square {
+  const squares = (around.squares ??= new Map());
+  const known = squares.get(keyOf(p.x, p.y, p.z));
+  if (known) return known;
+
+  const at = (a: number, b: number): Position => (axis === 'y' ? { x: a, y: p.y, z: b } : axis === 'x' ? { x: p.x, y: a, z: b } : { x: b, y: a, z: p.z });
+  const name = (a: number, b: number): number => {
+    const { x, y, z } = at(a, b);
+    return keyOf(x, y, z);
+  };
+  const [pa, pb] = axis === 'y' ? [p.x, p.z] : axis === 'x' ? [p.y, p.z] : [p.y, p.x];
+  const free = new Map([[name(pa, pb), [pa, pb]]]);
+  // The map grows while going through it, until all touching blocks are in it.
+  for (const [a, b] of free.values()) {
+    for (const [na, nb] of [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]]) if (isSame(cell, around.at(at(na, nb)))) free.set(name(na, nb), [na, nb]);
+  }
+  for (const [a, b] of [...free.values()].sort((m, n) => m[0] - n[0] || m[1] - n[1])) {
+    if (!free.has(name(a, b))) continue;
+    let size = MAX_WIDTH;
+    let cells: number[];
+    do {
+      cells = Array.from({ length: size * size }, (_, i) => name(a + (i % size), b + Math.floor(i / size)));
+    } while (!cells.every((c) => free.has(c)) && size-- > 1);
+    for (const c of cells) {
+      free.delete(c);
+      squares.set(c, { a, b, size });
+    }
+  }
+  return squares.get(keyOf(p.x, p.y, p.z))!;
+}
+
+function containerState(cell: Cell, p: Position, around: Surroundings): Record<string, string> {
+  const { block, state } = cell;
+  const axis = (state.axis ?? 'y') as Axis;
+  const { a, b, size } = squareAt(cell, p, axis, around);
+  const continues = (d: Direction, n: number): boolean => {
+    const q = step(p, d, n);
+    if (!isSame(cell, around.at(q))) return false;
+    const other = squareAt(cell, q, axis, around);
+    return other.a === a && other.b === b && other.size === size;
+  };
+  const [back, forth] = directionsOf(axis);
+  let index = 0;
+  while (continues(back, index + 1)) index++;
+  // Vaults are at most three times as long as they are wide.
+  const most = block.property('large') ? size * 3 : MAX_TANK_LENGTH;
+  const first = index % most === 0;
+  const last = index % most === most - 1 || !continues(forth, 1);
+
+  const changes: Record<string, string> = { _group: [a, b, size, Math.floor(index / most)].join(' ') };
+  if (block.property('large')) changes.large = String(size > 2);
+  if (block.property('top')) Object.assign(changes, { bottom: String(first), top: String(last) });
+  if (block.property('positive')) Object.assign(changes, { negative: String(first), positive: String(last) });
+  const shapes = block.property('shape')?.values;
+  if (shapes?.includes('window_nw')) {
+    const [dx, dz] = [p.x - a, p.z - b];
+    if (size === 2) changes.shape = `window_${dz ? 's' : 'n'}${dx ? 'e' : 'w'}`;
+    else changes.shape = size === 1 || Math.abs(dx - dz) === 1 ? 'window' : 'plain';
+  } else if (shapes?.includes('window_top')) {
+    // Lying tanks have a window along each side.
+    const [low, across] = [p.y - a, (axis === 'x' ? p.z : p.x) - b];
+    if (across > 0 && across < size - 1) changes.shape = 'plain';
+    else changes.shape = size === 1 ? 'window' : low === 0 ? 'window_top' : low === size - 1 ? 'window_bottom' : 'window_middle';
+  }
+  return changes;
 }

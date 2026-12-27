@@ -106,7 +106,7 @@ export class Baker {
         }
         break;
       case 'missing':
-        this.bakeMissing(out, transform);
+        this.bakeCube(MISSING_TEXTURE, out, transform);
         break;
       default:
         break;
@@ -118,12 +118,12 @@ export class Baker {
     return resolveTexture(model, reference) ?? MISSING_TEXTURE;
   }
 
-  /** The purple and black cube that stands for "something is missing here". */
-  bakeMissing(out: Quad[], transform: Mat = IDENTITY): void {
+  /** A full cube with the same texture on all sides. */
+  bakeCube(texture: string, out: Quad[], transform: Mat = IDENTITY): void {
     const faces: ElementJson['faces'] = {};
-    for (const name of ['down', 'up', 'north', 'south', 'west', 'east']) faces[name] = { texture: MISSING_TEXTURE, cullface: name };
-    const model: Model = { id: MISSING_TEXTURE, shape: { type: 'missing' }, textures: {}, display: {}, ambientOcclusion: true, guiLight: 'side' };
-    this.bakeElement(model, { from: [0, 0, 0], to: [16, 16, 16], faces }, transform, false, out, MISSING_TEXTURE);
+    for (const name of ['down', 'up', 'north', 'south', 'west', 'east']) faces[name] = { texture, cullface: name };
+    const model: Model = { id: texture, shape: { type: 'missing' }, textures: {}, display: {}, ambientOcclusion: true, guiLight: 'side' };
+    this.bakeElement(model, { from: [0, 0, 0], to: [16, 16, 16], faces }, transform, false, out, texture);
   }
 
   private bakeElement(model: Model, element: ElementJson, transform: Mat, uvLock: boolean, out: Quad[], fixedTexture?: string): void {

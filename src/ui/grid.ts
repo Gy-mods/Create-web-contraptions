@@ -40,7 +40,7 @@ export class IconGrid {
     /** Left out for lists that are only for looking at. */
     private readonly onPick?: (entry: Entry) => void,
   ) {
-    this.element = h('div', { class: 'grid', tabIndex: -1, on: { scroll: () => this.render() } }, this.canvas, this.empty);
+    this.element = h('div', { class: 'grid', tabIndex: -1, on: { scroll: () => this.scrolled() } }, this.canvas, this.empty);
     new ResizeObserver(() => this.layout()).observe(this.element);
   }
 
@@ -56,6 +56,12 @@ export class IconGrid {
   select(id: string | null): void {
     this.selected = id;
     for (const cell of this.canvas.querySelectorAll<HTMLElement>('.cell')) mark(cell, cell.dataset.id === id);
+  }
+
+  private scrolled(): void {
+    // The icon under the pointer is a different one now.
+    this.tooltip.hide();
+    this.render();
   }
 
   private layout(): void {

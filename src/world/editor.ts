@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Block, Library } from '../blocks/library';
-import { connect, type Surroundings } from '../blocks/connections';
+import { connect, isMerging, type Surroundings } from '../blocks/connections';
 import { isFull, type Looks } from '../blocks/looks';
 import { placementState } from '../blocks/placement';
 import type { State } from '../model/blockstates';
@@ -110,7 +110,7 @@ export class Editor {
   }
 
   /** Changes properties of a placed block, for example to open a door. */
-  setState(p: Position, state: State): void {
+  setState(p: Position, state: State, keep = true): void {
     const cell = this.world.at(p);
     if (!cell || p.y < 0) return;
     const changes = new Map<number, Cell | undefined>([[keyOf(p.x, p.y, p.z), { block: cell.block, state }]]);
@@ -122,7 +122,7 @@ export class Editor {
         changes.set(keyOf(next.position.x, next.position.y, next.position.z), { block: cell.block, state: next.state });
       }
     }
-    this.commit(changes, true);
+    this.commit(changes, keep);
   }
 
   /** Turns a placed block a step further around. */
@@ -144,7 +144,8 @@ export class Editor {
       ]), true);
       return true;
     }
-    this.setState(p, state);
+    // Rails would turn right back to face their neighbours.
+    this.setState(p, state, state.shape !== cell.state.shape);
     return true;
   }
 
@@ -175,7 +176,7 @@ export class Editor {
       const key = keyOf(p.x, p.y, p.z);
       return next.has(key) ? next.get(key) : this.world.at(p);
     };
-    const around: Surroundings = { at, isFullSide: this.around.isFullSide };
+    const around: Surroundings = { at, isFullSide: this.around.isFullSide, squares: new Map() };
 
     const queue: number[] = [];
     const queued = new Set<number>();
@@ -199,17 +200,27 @@ export class Editor {
     };
     for (const key of plan.keys()) {
       const p = positionOf(key);
-      // `keep` protects a state the user chose by hand.
-      if (!keep) add(p);
+      add(p);
       addNeighbours(p);
     }
+    const merged = new Set<number>();
     for (let i = 0; i < queue.length && i < MAX_UPDATES; i++) {
       const key = queue[i];
       queued.delete(key);
       const p = positionOf(key);
       const cell = at(p);
       if (!cell || p.y < 0) continue;
-      const state = connect(cell, p, around);
+      if (isMerging(cell.block) && !merged.has(key)) {
+        // One more block can change a whole tank, also where the blocks in between stay the same.
+        merged.add(key);
+        for (const d of DIRECTIONS) if (at(step(p, d))?.block === cell.block) add(step(p, d));
+      }
+      let state = connect(cell, p, around);
+      if (keep && plan.has(key) && state !== cell.state) {
+        // The user chose this state by hand. Only what cannot be seen in it may change.
+        state = { ...cell.state, ...Object.fromEntries(Object.entries(state).filter(([name]) => name.startsWith('_'))) };
+        if (Object.keys(state).every((name) => state[name] === cell.state[name])) continue;
+      }
       if (state === cell.state) continue;
       next.set(key, { block: cell.block, state });
       addNeighbours(p);

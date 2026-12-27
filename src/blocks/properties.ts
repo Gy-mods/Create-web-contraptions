@@ -68,6 +68,8 @@ const DEFAULTS: Record<string, string[]> = {
   slope: ['horizontal'],
   pointing: ['up'],
   target: ['wall'],
+  armrests: ['both'],
+  size: ['small'],
 };
 const NEUTRAL = ['none', 'inactive', 'default', 'standard', 'normal', 'regular', 'single', 'small', 'floor', 'empty', 'off', 'closed', 'smouldering'];
 
@@ -79,6 +81,7 @@ export function guessDefault(property: Property, all: readonly Property[]): stri
     // Walls have a post in the middle, folding doors are drawn, and a lone tank has both of its ends.
     if (name === 'up') return String(others((p) => SIDES.has(p.name) && p.values.includes('low')));
     if (name === 'visible') return 'true';
+    if (name === 'axis_along_first') return String(!others((p) => p.name === 'facing'));
     if (name === 'top' || name === 'bottom') return String(others((p) => p.name === 'shape' && p.values.includes('window')));
     return 'false';
   }
@@ -114,6 +117,8 @@ const LOOK_FACING = /(^|_)(door|stairs|gate|bed|hatch|layer|slope)($|_)/;
 const TOWARD_FACING = /interface|fan$|deployer|saw$|drill|sail|motor|pump|loader|valve|press|mixer|bearing|shaft|dispenser|dropper|piston|crafter|generator|alternator/;
 
 export function guessAxisRule(path: string): AxisRule {
+  if (/gearbox$/.test(path)) return 'fixed';
+  if (/cogwheel$|crank_wheel$/.test(path) && !/encased/.test(path)) return 'face';
   return KINETIC.test(path) ? 'look' : 'face';
 }
 
@@ -122,11 +127,12 @@ export function guessFacingRule(path: string, properties: readonly Property[]): 
   if (!facing?.values.includes('up')) {
     if (facing?.values.includes('down')) return 'hopper';
     if (properties.some((p) => p.name === 'face')) return 'wall-or-look';
-    if (/(^|_)trapdoor$/.test(path)) return 'toward';
+    if (/(^|_)(trapdoor|catwalk_stairs|door_step)$/.test(path)) return 'toward';
     if (LOOK_FACING.test(path) || properties.some((p) => p.name === 'hinge' || p.name === 'in_wall')) return 'look';
     if (properties.some((p) => p.name === 'shape' && p.values.includes('inner_left'))) return 'look';
     return 'toward';
   }
+  if (/(^|_)(hull|connector)$/.test(path)) return 'face-opposite';
   return TOWARD_FACING.test(path) ? 'toward' : 'face';
 }
 

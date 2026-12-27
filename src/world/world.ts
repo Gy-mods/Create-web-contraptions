@@ -39,6 +39,13 @@ export function step(p: Position, d: Direction, n = 1): Position {
   return { x: p.x + x * n, y: p.y + y * n, z: p.z + z * n };
 }
 
+/** Pseudo-random but fixed number for a position, to vary grass and stone. */
+export function seedOf(x: number, y: number, z: number): number {
+  let h = Math.imul(x, 3129871) ^ Math.imul(z, 116129781) ^ y;
+  h = Math.imul(h, h) * 42317861 + Math.imul(h, 11);
+  return (h >>> 16) & 0x7fff;
+}
+
 /**
  * The blocks on the platform. The platform itself is the layer at y = -1: a checkerboard like the
  * one in Create's ponder scenes, which cannot be broken.

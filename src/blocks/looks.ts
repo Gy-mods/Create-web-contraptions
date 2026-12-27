@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { regionTransparency, type Textures, type Transparency } from '../assets/textures';
-import { borderSide, type Baker } from '../model/bake';
-import { countAlternatives, selectModels, type State } from '../model/blockstates';
-import { DIRECTIONS, type Direction } from '../model/directions';
-import { IDENTITY, blockRotation, centered, scaling } from '../model/mat';
+import { INVISIBLE_TEXTURE, regionTransparency, type Textures, type Transparency } from '../assets/textures';
+import { MISSING_TEXTURE, borderSide, type Baker } from '../model/bake';
+import { countAlternatives, selectModels, type ModelRef, type State } from '../model/blockstates';
+import type { Direction } from '../model/directions';
+import { blockRotation, centered, scaling } from '../model/mat';
 import { resolveTexture, type Model, type ModelLoader } from '../model/models';
 import type { ElementJson, Quad } from '../model/types';
+import { Sheets, canConnect, reachOf, type Connection } from './connected';
 import type { Block } from './library';
 import { partsFor } from './parts';
 
@@ -21,20 +22,26 @@ export interface Face extends Quad {
   side: number;
   /** For faces on a side: the area they cover, as 16 rows of 16 bits. Null when not a simple rectangle. */
   area: Uint16Array | null;
+  /** Set when the texture can join that of the next block. */
+  connection?: Connection;
 }
 
 /** How one block state looks, ready to be placed anywhere. */
 export interface Look {
   faces: Face[];
-  /** Boxes the pointer can hit. */
+  /** Boxes to point at with the mouse, in block units. */
   boxes: Box[];
   bounds: Box;
-  /** Per side: the area that hides whatever is behind it. */
-  solid: (Uint16Array | null)[];
-  /** Per side: the area covered at all, see-through parts included. */
+  /** Per side: the area where this block touches its neighbour. */
   covered: (Uint16Array | null)[];
-  /** True for full, solid cubes. They darken the corners around them. */
+  /** True for full, solid cubes. Nothing behind them can be seen. */
+  solid: boolean;
+  /** True for full cubes that you can look into, such as glass and windows. */
+  clear: boolean;
+  /** True for blocks that darken the corners around them. */
   occludes: boolean;
+  /** The planes in which this block can join its neighbours, with the borders it reaches there. */
+  joining: Map<string, number>;
 }
 
 const FULL_ROW = 0xffff;
@@ -45,35 +52,38 @@ const MAX_BOXES = 48;
 const BLENDED = /^(ice|frosted_ice|slime_block|honey_block|nether_portal|tinted_glass|\w*stained_glass(_pane)?|water|bubble_column)$/;
 
 export class Looks {
-  private readonly cache = new Map<string, Look>();
-  private readonly alternatives = new Map<string, number>();
+  /** The random variations of every state seen so far. */
+  private readonly cache = new Map<string, (Look | undefined)[]>();
+  /** Finds the same without writing out the state again. */
+  private readonly known = new WeakMap<State, { block: Block; looks: (Look | undefined)[] }>();
+  private readonly sheets: Sheets;
 
-  constructor(private readonly models: ModelLoader, private readonly baker: Baker, private readonly textures: Textures) {}
+  constructor(private readonly models: ModelLoader, private readonly baker: Baker, private readonly textures: Textures) {
+    this.sheets = new Sheets(textures);
+  }
 
   /**
    * How a block looks in a state. `seed` picks between the random variations that some blocks, such
    * as grass, have.
    */
   get(block: Block, state: State, seed = 0): Look {
-    const key = stateKey(block.id, state);
-    let count = this.alternatives.get(key);
-    if (count === undefined) {
-      count = block.blockstates ? countAlternatives(block.blockstates, state) : 1;
-      this.alternatives.set(key, count);
-    }
-    const pick = count > 1 ? seed % count : 0;
-    const cacheKey = `${key}#${pick}`;
-    let look = this.cache.get(cacheKey);
-    if (!look) {
-      look = this.finish(block, this.quads(block, state, pick));
-      this.cache.set(cacheKey, look);
-    }
-    return look;
+    let entry = this.known.get(state);
+    if (entry?.block !== block) this.known.set(state, (entry = { block, looks: this.variations(block, state) }));
+    const { looks } = entry;
+    const pick = looks.length > 1 ? seed % looks.length : 0;
+    return (looks[pick] ??= this.finish(block, state, this.quads(block, state, pick)));
   }
 
-  /** True when there is nothing to see: technical blocks that only exist for the game's code. */
-  isInvisible(block: Block): boolean {
-    return this.get(block, block.defaultState).faces.length === 0;
+  private variations(block: Block, state: State): (Look | undefined)[] {
+    // What a block belongs to matters for its neighbours, not for its own look.
+    const { _group, ...visible } = state;
+    const key = stateKey(block.id, visible);
+    let looks = this.cache.get(key);
+    if (!looks) {
+      looks = new Array(block.blockstates ? countAlternatives(block.blockstates, state) : 1).fill(undefined);
+      this.cache.set(key, looks);
+    }
+    return looks;
   }
 
   private quads(block: Block, state: State, seed: number): Quad[] {
@@ -87,9 +97,12 @@ export class Looks {
     const parts = partsFor(block.namespace, block.path, state);
     if (parts) {
       for (const { model, transform, color } of parts) {
-        if (!this.models.exists(model)) continue;
+        // Addons with their own kind of a machine often have their own parts for it.
+        const own = `${block.namespace}:block/${block.path}/${model.slice(model.lastIndexOf('/') + 1)}`;
+        const used = [own, model].find((m) => this.models.exists(m));
+        if (!used) continue;
         const start = out.length;
-        this.baker.bake(this.models.get(model), transform, false, out);
+        this.baker.bake(this.models.get(used), transform, false, out);
         for (let i = start; i < out.length; i++) {
           // Moving parts are drawn on their own in the game: nothing hides or darkens them.
           out[i] = { ...out[i], cull: -1, ao: false, color: color ?? out[i].color };
@@ -100,9 +113,10 @@ export class Looks {
     }
 
     if (!out.length) {
+      const deep = state._deep === 'true';
       // No blockstate file at all: the addon this block came from is not loaded.
-      if (!block.blockstates) this.baker.bakeMissing(out);
-      else this.addFallback(block, refs.map((r) => this.models.get(r.model)), out);
+      if (!block.blockstates) this.baker.bakeCube(MISSING_TEXTURE, out);
+      else this.addFallback(block, refs, deep, out);
     }
     return out;
   }
@@ -130,20 +144,23 @@ export class Looks {
   }
 
   /** For blocks without any model: liquids, and blocks drawn completely from code. */
-  private addFallback(block: Block, models: Model[], out: Quad[]): void {
-    const particle = models.map((m) => resolveTexture(m, '#particle')).find((t) => t && this.textures.has(t));
+  private addFallback(block: Block, refs: readonly ModelRef[], deep: boolean, out: Quad[]): void {
+    const particle = refs.map((r) => resolveTexture(this.models.get(r.model), '#particle')).find((t) => t && this.textures.has(t));
     const item = this.itemModel(block);
     if (item && item.shape.type !== 'missing' && item.shape.type !== 'empty') {
       // Flat items stand in the middle of the block at half size, like a sign saying what is here.
       const flat = item.shape.type === 'generated';
-      this.baker.bake(item, flat ? centered(scaling(0.5)) : IDENTITY, false, out);
+      this.baker.bake(item, flat || !refs[0] ? centered(scaling(flat ? 0.5 : 1)) : blockRotation(refs[0].x, refs[0].y), false, out);
     } else if (particle && /still|fluid|liquid|flow/.test(`${particle} ${block.path}`)) {
-      liquid(particle, out, /^minecraft:(water|bubble_column)$/.test(block.id) ? 0 : -1);
+      liquid(particle, deep, out, /^minecraft:(water|bubble_column)$/.test(block.id) ? 0 : -1);
+    } else {
+      // Helper blocks of the game's code. A dashed cube shows that something is there.
+      this.baker.bakeCube(INVISIBLE_TEXTURE, out);
     }
   }
 
-  private finish(block: Block, quads: Quad[]): Look {
-    const solid: (Uint16Array | null)[] = [null, null, null, null, null, null];
+  private finish(block: Block, state: State, quads: Quad[]): Look {
+    const opaque: (Uint16Array | null)[] = [null, null, null, null, null, null];
     const covered: (Uint16Array | null)[] = [null, null, null, null, null, null];
     const boxes = new Map<number, Box>();
     const bounds: Box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
@@ -154,7 +171,7 @@ export class Looks {
       const area = side < 0 ? null : areaOf(quad.pos, side as Direction);
       if (area) {
         merge(covered, side, area);
-        if (layer === 'solid') merge(solid, side, area);
+        if (layer === 'solid') merge(opaque, side, area);
       }
       let box = boxes.get(quad.group);
       if (!box) boxes.set(quad.group, (box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
@@ -169,8 +186,18 @@ export class Looks {
       return { ...quad, layer, side, area };
     });
 
-    const occludes = DIRECTIONS.every((d) => isFull(solid[d])) || (/leaves$/.test(block.path) && DIRECTIONS.every((d) => isFull(covered[d])));
-    return { faces, boxes: boxes.size > MAX_BOXES ? [bounds] : [...boxes.values()], bounds, solid, covered, occludes };
+    const joining: Look['joining'] = new Map();
+    if (canConnect(block, state, faces)) {
+      for (const face of faces) {
+        face.connection = this.sheets.connect(face, block, state);
+        if (face.connection) joining.set(face.connection.plane, (joining.get(face.connection.plane) ?? 0) | reachOf(face.pos));
+      }
+    }
+
+    const solid = opaque.every(isFull);
+    const clear = !solid && covered.some((area, side) => isFull(area) && !isFull(opaque[side]));
+    const occludes = solid || (/leaves$/.test(block.path) && covered.every(isFull));
+    return { faces, boxes: boxes.size > MAX_BOXES ? [bounds] : [...boxes.values()], bounds, covered, solid, clear, occludes, joining };
   }
 
   private layerOf(block: Block, quad: Quad): Transparency {
@@ -197,9 +224,9 @@ function elementKey(e: ElementJson): string {
   return JSON.stringify([e.from, e.to, turn]);
 }
 
-/** A block of liquid, a little lower than a full block. */
-function liquid(texture: string, out: Quad[], tint = -1): void {
-  const top = 14 / 16;
+/** A block of liquid, a little lower than a full block unless there is more of it above. */
+function liquid(texture: string, deep: boolean, out: Quad[], tint: number): void {
+  const top = deep ? 1 : 14 / 16;
   const side = [0, 1 - top, 0, 1, 1, 1, 1, 1 - top];
   const full = [0, 0, 0, 1, 1, 1, 1, 0];
   const add = (pos: number[], uv: number[], normal: [number, number, number], cull: number): void => {

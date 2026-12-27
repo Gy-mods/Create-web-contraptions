@@ -72,6 +72,11 @@ export function placementState(block: Block, { look, face, height }: Placement):
     const turned = /_(head|skull)$/.test(id) ? 0 : 8;
     set('rotation', String((sixteenth(look) + turned) % 16));
   }
+  if (has('rotation', '45')) {
+    // Bolts and the like, in degrees.
+    const turned = Math.round(sixteenth(look) / 2) * 45;
+    set('rotation', String((onSide ? 180 : face === UP ? 540 - turned : turned) % 360));
+  }
   if (has('orientation', 'north_up')) {
     const front = id === 'minecraft:jigsaw' ? face : opposite(nearest);
     const top = front === UP && id !== 'minecraft:jigsaw' ? ahead : opposite(ahead);
@@ -100,7 +105,7 @@ function placeSides(block: Block, { ahead, nearest, face, has, set }: Tools): vo
   };
   // Vines and lichen grow on the side you click, a lone pipe lies the way you look.
   if (/vine$|lichen$|_vein$|_clump$/.test(block.path)) only(opposite(face));
-  else if (/(^|_)fluid_pipe$/.test(block.path)) only(nearest, opposite(nearest));
+  else if (/(^|_)(fluid|encased)_pipe$/.test(block.path)) only(nearest, opposite(nearest));
   else if (/railing$/.test(block.path)) only(ahead);
 }
 

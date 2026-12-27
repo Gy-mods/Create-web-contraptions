@@ -33,6 +33,9 @@ interface AnimationJson {
   frames?: (number | { index: number; time?: number })[];
 }
 
+/** A generated texture: a dashed frame for blocks that the game never draws. */
+export const INVISIBLE_TEXTURE = 'site:invisible';
+
 /** Below this, a pixel counts as fully see-through. Above `OPAQUE`, as fully solid. */
 const CLEAR = 6;
 const OPAQUE = 250;
@@ -47,7 +50,7 @@ export class Textures {
     const key = normalizeId(id);
     let texture = this.cache.get(key);
     if (!texture) {
-      texture = this.load(key) ?? missingTexture(key);
+      texture = key === INVISIBLE_TEXTURE ? invisibleTexture() : (this.load(key) ?? missingTexture(key));
       this.cache.set(key, texture);
     }
     return texture;
@@ -55,6 +58,13 @@ export class Textures {
 
   has(id: string): boolean {
     return this.resources.has(assetPath('textures', id, '.png'));
+  }
+
+  /** Cuts one picture out of a sheet with `perRow` pictures in each row. Returns the id of the new texture. */
+  picture(sheet: string, perRow: number, picture: number): string {
+    const key = `${normalizeId(sheet)}#${picture}`;
+    if (!this.cache.has(key)) this.cache.set(key, cut(this.get(sheet), key, perRow, picture));
+    return key;
   }
 
   private load(id: string): Texture | null {
@@ -68,8 +78,10 @@ export class Textures {
       this.resources.broken.add(path);
       return null;
     }
-    const meta = this.resources.readJson<{ animation?: AnimationJson }>(`${path}.mcmeta`)?.animation;
-    return meta ? animated(id, image, meta) : still(id, image);
+    const meta = this.resources.readJson<{ animation?: AnimationJson; fusion?: { type?: string; layout?: string } }>(`${path}.mcmeta`);
+    // The Fusion mod keeps connected textures in the texture itself. The first picture is the plain one.
+    if (meta?.fusion?.type === 'connecting') return cut(still(id, image), id, meta.fusion.layout === 'simple' ? 4 : 8, 0);
+    return meta?.animation ? animated(id, image, meta.animation) : still(id, image);
   }
 }
 
@@ -188,6 +200,29 @@ function bleedColors(pixels: Uint8Array, width: number, height: number): void {
       for (let c = 0; c < 3; c++) pixels[i + c] = count ? sum[c] / count : average[c];
     }
   }
+}
+
+function cut(sheet: Texture, id: string, perRow: number, picture: number): Texture {
+  const width = Math.max(1, Math.floor(sheet.width / perRow));
+  const height = Math.max(1, Math.floor(sheet.height / perRow));
+  const left = (picture % perRow) * width;
+  const top = Math.floor(picture / perRow) * height;
+  const pixels = new Uint8Array(width * height * 4 * sheet.frameCount);
+  for (let y = 0; y < height * sheet.frameCount; y++) {
+    const from = ((Math.floor(y / height) * sheet.height + top + (y % height)) * sheet.width + left) * 4;
+    pixels.set(sheet.pixels.subarray(from, from + width * 4), y * width * 4);
+  }
+  return { ...sheet, id, width, height, pixels };
+}
+
+function invisibleTexture(): Texture {
+  const size = 16;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size; i++) {
+    if (Math.floor((i + 1) / 2) % 2) continue;
+    for (const at of [i, (size - 1) * size + i, i * size, i * size + size - 1]) pixels.set([150, 160, 190, 255], at * 4);
+  }
+  return { id: INVISIBLE_TEXTURE, width: size, height: size, pixels, frameCount: 1, transparency: 'cutout', missing: false };
 }
 
 /** The purple and black squares everyone knows. */

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Source } from '../assets/sources';
+import { about } from './about';
 import { h, megabytes } from './dom';
 
 interface Row {
@@ -23,6 +24,7 @@ export class LoadingScreen {
         this.list,
         this.problem,
         this.note,
+        about(),
       ),
     );
   }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { joinedTexture } from '../blocks/connected';
 import { hides, type Face, type Look } from '../blocks/looks';
 import { blockTint } from '../blocks/tints';
 import { NORMALS, nearestDirection, opposite, type Direction } from '../model/directions';
@@ -107,7 +108,8 @@ export function addBlock(cell: Cell, x: number, y: number, z: number, source: Me
     const color = face.color ? (tint ? [tint[0] * face.color[0], tint[1] * face.color[1], tint[2] * face.color[2]] : face.color) : (tint ?? WHITE);
     const light = lightOf(face, x, y, z, source);
     const buffer = face.layer === 'translucent' ? translucent : opaque;
-    buffer.add(face, x, y, z, atlas.indexOf(face.texture), light, color, face.layer === 'solid');
+    const texture = face.connection ? joinedTexture(face.connection, cell, x, y, z, source) : face.texture;
+    buffer.add(face, x, y, z, atlas.indexOf(texture), light, color, face.layer === 'solid');
   }
 }
 
@@ -119,14 +121,14 @@ function isHidden(face: Face, cell: Cell, x: number, y: number, z: number, sourc
   const other = source.cell(x + n[0], y + n[1], z + n[2]);
   if (!other) return false;
   const look = source.look(other, x + n[0], y + n[1], z + n[2]);
-  const back = opposite(side as Direction);
-  if (!face.area || face.side !== side) {
-    // Set back from the border: only a complete block hides it, and only if the model allows it.
-    return face.cull >= 0 && !!look.solid[back] && look.solid[back]!.every((row) => row === 0xffff);
-  }
-  if (hides(look.solid[back], face.area)) return true;
-  // Panes of glass melt into each other, leaves do not.
-  return face.layer !== 'solid' && other.block === cell.block && !/leaves$/.test(cell.block.path) && hides(look.covered[back], face.area);
+  // Only complete cubes hide what is behind them. You can look into or past everything else.
+  if (look.solid) return true;
+  if (other.block !== cell.block) return false;
+  // There are no walls inside a tank.
+  if (cell.state._group !== undefined && cell.state._group === other.state._group) return true;
+  // Glass and windows of one kind melt into a single piece, leaves do not.
+  return (face.layer !== 'solid' || look.clear) && !!face.area && face.side === side
+    && hides(look.covered[opposite(side as Direction)], face.area) && !/leaves$/.test(cell.block.path);
 }
 
 function lightOf(face: Face, x: number, y: number, z: number, source: MeshSource): number[] {

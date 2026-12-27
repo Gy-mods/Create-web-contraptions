@@ -296,8 +296,8 @@ const RULES: [RegExp, Rule][] = [
     return [shaft(sideAxis(facing)), part('elevator_pulley/rope_coil', place), part('elevator_pulley/pulley_magnet', place)];
   }],
   [/(^|_)mechanical_piston$/, (c) => [shaft(crossAxis(c))]],
-  [/(^|_)mechanical_press$/, ({ facing }) => [shaft(axisOf(facing)), part('mechanical_press/head', turnY(heading(facing)))]],
-  [/(^|_)mechanical_mixer$/, () => [
+  [/(^|_)press$/, ({ facing }) => [shaft(axisOf(facing)), part('mechanical_press/head', turnY(heading(facing)))]],
+  [/(^|_)mixer$/, () => [
     cog('y'),
     part('mechanical_mixer/pole', translation(0, -7 / 16, 0)),
     part('mechanical_mixer/head', translation(0, -7 / 16, 0)),
@@ -329,7 +329,7 @@ const RULES: [RegExp, Rule][] = [
     const lean = facing === UP ? 0 : facing === DOWN ? 180 : 90;
     return [shaft(axis), part('fluid_valve/pointer', centered(chain(rotationY(heading(facing)), rotationX(lean), rotationY(quarter))))];
   }],
-  [/^fluid_pipe$/, pipe],
+  [/^((andesite|brass|zinc)_)?fluid_pipe$/, pipe],
   [/^glass_fluid_pipe$/, ({ axis, state }) => pipeEnds(axis, state)],
   [/^smart_fluid_pipe$/, ({ facing, state }) => pipeEnds(state.face === 'wall' ? 'y' : axisOf(facing), state)],
   [/^spout$/, () => ['top', 'middle', 'bottom'].map((p) => part(`spout/${p}`))],

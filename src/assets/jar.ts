@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { unzipSync } from 'fflate';
 import { parse as parseToml } from 'smol-toml';
+import { analyze } from './analyze';
 import { titleCase } from './ids';
 import type { PackData, PackInfo, PackKind } from './pack';
 
@@ -26,7 +27,7 @@ const MAX_LOGO = 1024 * 1024;
 /** Reads the blocks, items, models and textures out of a mod jar (or a Minecraft jar). */
 export function readJar(bytes: Uint8Array, fileName: string): PackData {
   const files = new Map<string, Uint8Array>();
-  const root = readInto(bytes, files, 0);
+  const root = readInto(bytes, fileName, files, 0);
   const info = describe(root, files, fileName);
 
   if (![...files.keys()].some((p) => p.includes('/blockstates/') || p.includes('/models/'))) {
@@ -41,11 +42,11 @@ export function readJar(bytes: Uint8Array, fileName: string): PackData {
   }
   const data = new Uint8Array(size);
   for (const [path, start] of index) data.set(files.get(path)!, start);
-  return { info, data, index };
+  return { info, data, index, ...analyze(files) };
 }
 
 /** Adds the useful files of a jar, and of the jars inside it. Returns the outer jar's metadata files. */
-function readInto(bytes: Uint8Array, files: Map<string, Uint8Array>, depth: number): Map<string, Uint8Array> {
+function readInto(bytes: Uint8Array, fileName: string, files: Map<string, Uint8Array>, depth: number): Map<string, Uint8Array> {
   let entries: Record<string, Uint8Array>;
   const wanted = (name: string): boolean =>
     (WANTED.some((r) => r.test(name)) && !SKIPPED_TEXTURES.test(name)) || METADATA.includes(name) || (NESTED.test(name) && depth < MAX_NESTING);
@@ -55,13 +56,13 @@ function readInto(bytes: Uint8Array, files: Map<string, Uint8Array>, depth: numb
     });
   } catch {
     if (depth > 0) return new Map();
-    throw new JarError('This file is not a readable jar.');
+    throw new JarError(`${fileName} is not a readable jar.`);
   }
 
   const metadata = new Map<string, Uint8Array>();
   const own: [string, Uint8Array][] = [];
   for (const [name, content] of Object.entries(entries)) {
-    if (NESTED.test(name)) readInto(content, files, depth + 1);
+    if (NESTED.test(name)) readInto(content, name, files, depth + 1);
     else if (METADATA.includes(name)) metadata.set(name, content);
     else own.push([name, content]);
   }

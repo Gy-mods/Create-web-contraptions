@@ -62,6 +62,10 @@ export class IconRenderer {
     return this.draw(tinted, model.display.gui ?? defaultPose(model), model.guiLight, size);
   }
 
+  blockById(id: string, size: number): Uint8ClampedArray<ArrayBuffer> {
+    return this.block(this.library.block(id), size);
+  }
+
   /** The icon of a block's item, or the block itself when it has none. */
   block(block: Block | undefined, size: number): Uint8ClampedArray<ArrayBuffer> {
     if (!block) return new Uint8ClampedArray(size * size * 4);

@@ -105,6 +105,7 @@ export class Library {
   readonly blocks: Block[] = [];
   readonly items: Item[] = [];
   private readonly byId = new Map<string, Block>();
+  private readonly placeholders = new Map<string, Block>();
 
   constructor(readonly resources: Resources) {
     const names = new Map<string, string>();
@@ -114,6 +115,14 @@ export class Library {
         if (typeof value === 'string') names.set(key, value);
       }
     }
+
+    const namespaces = new Set<string>();
+    for (const path of resources.paths()) {
+      const match = /^assets\/([^/]+)\/textures\//.exec(path);
+      if (match) namespaces.add(match[1]);
+    }
+    const isUsable = (id: string): boolean =>
+      resources.packs.every((pack) => pack.needs[id]?.every((ns) => namespaces.has(ns)) ?? true);
 
     // The pack that first adds a block owns it, even if a later pack changes its looks.
     const blockOwners = new Map<string, PackInfo>();
@@ -129,15 +138,16 @@ export class Library {
     }
 
     for (const [id, pack] of blockOwners) {
-      if (HIDDEN.has(id)) continue;
+      if (HIDDEN.has(id) || !isUsable(id)) continue;
       const block = new Block(id, translate(names, 'block', id) ?? titleCase(splitId(id)[1]), pack, resources);
       this.byId.set(id, block);
       this.blocks.push(block);
     }
     for (const [id, pack] of itemOwners) {
-      // Many item models are only parts of others. Real items have a name.
-      const name = translate(names, 'item', id) ?? translate(names, 'block', id);
-      if (name !== undefined) this.items.push({ id, name, pack });
+      // Many item models are only parts of others. Real items have a name, with few exceptions.
+      const isUnnamed = resources.packs.some((p) => p.unnamed.has(id));
+      const name = translate(names, 'item', id) ?? translate(names, 'block', id) ?? (isUnnamed ? titleCase(splitId(id)[1]) : undefined);
+      if (name !== undefined && isUsable(id)) this.items.push({ id, name, pack });
     }
 
     const rank = new Map(known.order.map((id, i) => [id, i]));
@@ -153,6 +163,16 @@ export class Library {
 
   block(id: string): Block | undefined {
     return this.byId.get(id);
+  }
+
+  /** Like `block`, but stands in for blocks whose addon is not loaded, so that builds survive. */
+  blockOrPlaceholder(id: string): Block {
+    let block = this.byId.get(id) ?? this.placeholders.get(id);
+    if (!block) {
+      block = new Block(id, titleCase(splitId(id)[1]), this.resources.packs[0].info, this.resources);
+      this.placeholders.set(id, block);
+    }
+    return block;
   }
 }
 

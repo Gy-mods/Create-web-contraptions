@@ -99,7 +99,11 @@ export class Looks {
       this.addPartsFromItem(block, refs[0], out);
     }
 
-    if (!out.length) this.addFallback(block, refs.map((r) => this.models.get(r.model)), out);
+    if (!out.length) {
+      // No blockstate file at all: the addon this block came from is not loaded.
+      if (!block.blockstates) this.baker.bakeMissing(out);
+      else this.addFallback(block, refs.map((r) => this.models.get(r.model)), out);
+    }
     return out;
   }
 

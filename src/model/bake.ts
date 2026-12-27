@@ -106,7 +106,7 @@ export class Baker {
         }
         break;
       case 'missing':
-        this.bakeCube(MISSING_TEXTURE, transform, out);
+        this.bakeMissing(out, transform);
         break;
       default:
         break;
@@ -118,11 +118,12 @@ export class Baker {
     return resolveTexture(model, reference) ?? MISSING_TEXTURE;
   }
 
-  private bakeCube(texture: string, transform: Mat, out: Quad[]): void {
+  /** The purple and black cube that stands for "something is missing here". */
+  bakeMissing(out: Quad[], transform: Mat = IDENTITY): void {
     const faces: ElementJson['faces'] = {};
-    for (const name of ['down', 'up', 'north', 'south', 'west', 'east']) faces[name] = { texture, cullface: name };
-    const model = { textures: {}, ambientOcclusion: true } as unknown as Model;
-    this.bakeElement(model, { from: [0, 0, 0], to: [16, 16, 16], faces }, transform, false, out, texture);
+    for (const name of ['down', 'up', 'north', 'south', 'west', 'east']) faces[name] = { texture: MISSING_TEXTURE, cullface: name };
+    const model: Model = { id: MISSING_TEXTURE, shape: { type: 'missing' }, textures: {}, display: {}, ambientOcclusion: true, guiLight: 'side' };
+    this.bakeElement(model, { from: [0, 0, 0], to: [16, 16, 16], faces }, transform, false, out, MISSING_TEXTURE);
   }
 
   private bakeElement(model: Model, element: ElementJson, transform: Mat, uvLock: boolean, out: Quad[], fixedTexture?: string): void {
@@ -189,7 +190,8 @@ export class Baker {
         if (!normal) continue;
         out.push({
           pos, uv, texture, normal, normals,
-          cull: source.automaticCulling ? borderSide(pos, normal) : -1,
+          // Like in NeoForge, the normals in the file decide this, not the shape.
+          cull: source.automaticCulling ? borderSide(pos, normals ? (normals.slice(0, 3) as Vec3) : normal) : -1,
           tint: material.tint,
           color: material.color.some((c) => c !== 1) ? material.color : undefined,
           shade: source.shadeQuads && !(source.emissiveAmbient && material.emissive),

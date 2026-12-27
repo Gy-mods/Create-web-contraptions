@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import * as THREE from 'three';
+import { hides, type Face, type Look } from '../blocks/looks';
+import { blockTint } from '../blocks/tints';
+import { NORMALS, nearestDirection, opposite, type Direction } from '../model/directions';
+import type { Cell } from '../world/world';
+import type { Atlas } from './atlas';
+
+/** Brightness that a solid block leaves in the corners around it. */
+const CORNER = 0.2;
+
+/** Everything the mesher needs to know about the blocks around the one it draws. */
+export interface MeshSource {
+  cell(x: number, y: number, z: number): Cell | undefined;
+  look(cell: Cell, x: number, y: number, z: number): Look;
+}
+
+/** Growing vertex buffers for one geometry. */
+export class FaceBuffer {
+  private position = new Float32Array(1024 * 12);
+  private normal = new Int8Array(1024 * 16);
+  private uv = new Float32Array(1024 * 8);
+  private color = new Uint8Array(1024 * 16);
+  private sprite = new Float32Array(1024 * 4);
+  private index = new Uint32Array(1024 * 6);
+  /** Middle of each face, to sort see-through ones by distance. */
+  centers: number[] = [];
+  count = 0;
+
+  /**
+   * @param light brightness of the four corners.
+   * @param solid true for faces whose alpha channel does not matter.
+   */
+  add(face: Face, x: number, y: number, z: number, sprite: number, light: readonly number[], tint: readonly number[], solid: boolean): void {
+    const n = this.count++;
+    if (n * 12 >= this.position.length) this.grow();
+    const { pos, uv, normal } = face;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (let i = 0; i < 4; i++) {
+      const v = n * 4 + i;
+      const px = pos[i * 3] + x;
+      const py = pos[i * 3 + 1] + y;
+      const pz = pos[i * 3 + 2] + z;
+      this.position[v * 3] = px;
+      this.position[v * 3 + 1] = py;
+      this.position[v * 3 + 2] = pz;
+      cx += px / 4;
+      cy += py / 4;
+      cz += pz / 4;
+      for (let a = 0; a < 3; a++) this.normal[v * 4 + a] = normal[a] * 127;
+      this.uv[v * 2] = uv[i * 2];
+      this.uv[v * 2 + 1] = uv[i * 2 + 1];
+      for (let c = 0; c < 3; c++) this.color[v * 4 + c] = Math.min(255, Math.round(light[i] * tint[c] * 255));
+      this.color[v * 4 + 3] = solid ? 255 : 0;
+      this.sprite[v] = sprite;
+    }
+    // Split along the diagonal that keeps corner shadows even.
+    const order = light[0] + light[2] >= light[1] + light[3] ? [0, 1, 2, 0, 2, 3] : [1, 2, 3, 1, 3, 0];
+    for (let i = 0; i < 6; i++) this.index[n * 6 + i] = n * 4 + order[i];
+    this.centers.push(cx, cy, cz);
+  }
+
+  private grow(): void {
+    const twice = <T extends Float32Array | Uint8Array | Int8Array | Uint32Array>(a: T): T => {
+      const b = new (a.constructor as new (n: number) => T)(a.length * 2);
+      b.set(a);
+      return b;
+    };
+    this.position = twice(this.position);
+    this.normal = twice(this.normal);
+    this.uv = twice(this.uv);
+    this.color = twice(this.color);
+    this.sprite = twice(this.sprite);
+    this.index = twice(this.index);
+  }
+
+  /** Copies the collected faces into a geometry. */
+  toGeometry(): THREE.BufferGeometry {
+    const vertices = this.count * 4;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, vertices * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, vertices * 4), 4, true));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, vertices * 2), 2));
+    g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, vertices * 4), 4, true));
+    g.setAttribute('sprite', new THREE.BufferAttribute(this.sprite.slice(0, vertices), 1));
+    g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.count * 6), 1));
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+/** Brightness of a face by the way it points: tops are bright, bottoms dark. */
+export function directionalLight(x: number, y: number, z: number): number {
+  return x * x * 0.6 + z * z * 0.8 + y * y * (y > 0 ? 1 : 0.5);
+}
+
+const WHITE = [1, 1, 1] as const;
+
+/** Adds all visible faces of one block. */
+export function addBlock(cell: Cell, x: number, y: number, z: number, source: MeshSource, atlas: Atlas, opaque: FaceBuffer, translucent: FaceBuffer): void {
+  const look = source.look(cell, x, y, z);
+  for (const face of look.faces) {
+    if (isHidden(face, cell, x, y, z, source)) continue;
+    const tint = blockTint(cell.block.id, face.tint, cell.state);
+    const color = face.color ? (tint ? [tint[0] * face.color[0], tint[1] * face.color[1], tint[2] * face.color[2]] : face.color) : (tint ?? WHITE);
+    const light = lightOf(face, x, y, z, source);
+    const buffer = face.layer === 'translucent' ? translucent : opaque;
+    buffer.add(face, x, y, z, atlas.indexOf(face.texture), light, color, face.layer === 'solid');
+  }
+}
+
+/** True for faces that lie against another block and cannot be seen. */
+function isHidden(face: Face, cell: Cell, x: number, y: number, z: number, source: MeshSource): boolean {
+  const side = face.cull >= 0 ? face.cull : face.side;
+  if (side < 0) return false;
+  const n = NORMALS[side];
+  const other = source.cell(x + n[0], y + n[1], z + n[2]);
+  if (!other) return false;
+  const look = source.look(other, x + n[0], y + n[1], z + n[2]);
+  const back = opposite(side as Direction);
+  if (!face.area || face.side !== side) {
+    // Set back from the border: only a complete block hides it, and only if the model allows it.
+    return face.cull >= 0 && !!look.solid[back] && look.solid[back]!.every((row) => row === 0xffff);
+  }
+  if (hides(look.solid[back], face.area)) return true;
+  // Panes of glass melt into each other, leaves do not.
+  return face.layer !== 'solid' && other.block === cell.block && !/leaves$/.test(cell.block.path) && hides(look.covered[back], face.area);
+}
+
+function lightOf(face: Face, x: number, y: number, z: number, source: MeshSource): number[] {
+  const { normals, normal } = face;
+  if (!face.shade) return [1, 1, 1, 1];
+  if (normals) return [0, 3, 6, 9].map((i) => directionalLight(normals[i], normals[i + 1], normals[i + 2]));
+  const light = directionalLight(normal[0], normal[1], normal[2]);
+  const flat = Math.abs(normal[0]) + Math.abs(normal[1]) + Math.abs(normal[2]) < 1.001;
+  if (!face.ao || !flat) return [light, light, light, light];
+  return cornerShadows(face, x, y, z, source).map((s) => s * light);
+}
+
+/** Darkens the corners of a face next to solid blocks, the way smooth lighting does in the game. */
+function cornerShadows(face: Face, x: number, y: number, z: number, source: MeshSource): number[] {
+  const d = nearestDirection(...face.normal);
+  const n = NORMALS[d];
+  const main = n[0] ? 0 : n[1] ? 1 : 2;
+  const a = main === 0 ? 1 : 0;
+  const b = main === 2 ? 1 : 2;
+  // A face on the border is lit by the air in front of it, one further in by the air around it.
+  const base = [x, y, z];
+  if (face.side >= 0) base[main] += n[main];
+
+  const shade = (da: number, db: number): number => {
+    const p = [...base];
+    p[a] += da;
+    p[b] += db;
+    const c = source.cell(p[0], p[1], p[2]);
+    return c && source.look(c, p[0], p[1], p[2]).occludes ? CORNER : 1;
+  };
+  const sides = [shade(-1, 0), shade(1, 0), shade(0, -1), shade(0, 1)];
+  if (sides[0] + sides[1] + sides[2] + sides[3] === 4) {
+    const corners = [shade(-1, -1), shade(1, -1), shade(-1, 1), shade(1, 1)];
+    if (corners[0] + corners[1] + corners[2] + corners[3] === 4) return [1, 1, 1, 1];
+  }
+  const corner = (da: -1 | 1, db: -1 | 1): number => {
+    const s = sides[da < 0 ? 0 : 1];
+    const t = sides[db < 0 ? 2 : 3];
+    // Two solid neighbours hide the block behind the corner completely.
+    const c = s < 1 && t < 1 ? CORNER : shade(da, db);
+    return (1 + s + t + c) / 4;
+  };
+  const [c00, c10, c01, c11] = [corner(-1, -1), corner(1, -1), corner(-1, 1), corner(1, 1)];
+  return [0, 1, 2, 3].map((i) => {
+    const u = Math.min(1, Math.max(0, face.pos[i * 3 + a]));
+    const v = Math.min(1, Math.max(0, face.pos[i * 3 + b]));
+    return c00 * (1 - u) * (1 - v) + c10 * u * (1 - v) + c01 * (1 - u) * v + c11 * u * v;
+  });
+}

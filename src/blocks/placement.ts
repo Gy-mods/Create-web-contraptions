@@ -78,6 +78,7 @@ export function placementState(block: Block, { look, face, height }: Placement):
     set('orientation', `${DIRECTION_NAMES[front]}_${axisOf(front) === 'y' ? DIRECTION_NAMES[top] : 'up'}`);
   }
 
+  if (has('north', 'true') && has('west', 'true')) placeSides(block, { ahead, nearest, face, onSide, has, set });
   placeCreate(state, block, { ahead, nearest, face, onSide, has, set });
   return state;
 }
@@ -89,6 +90,18 @@ interface Tools {
   onSide: boolean;
   has(name: string, ...wanted: string[]): boolean;
   set(name: string, value: string): void;
+}
+
+/** Blocks with a switch per side. Most of them join their neighbours later, in `connections.ts`. */
+function placeSides(block: Block, { ahead, nearest, face, has, set }: Tools): void {
+  const sides = DIRECTION_NAMES.filter((d) => has(d, 'true'));
+  const only = (...on: Direction[]): void => {
+    for (const d of sides) set(d, String(on.some((o) => DIRECTION_NAMES[o] === d)));
+  };
+  // Vines and lichen grow on the side you click, a lone pipe lies the way you look.
+  if (/vine$|lichen$|_vein$|_clump$/.test(block.path)) only(opposite(face));
+  else if (/(^|_)fluid_pipe$/.test(block.path)) only(nearest, opposite(nearest));
+  else if (/railing$/.test(block.path)) only(ahead);
 }
 
 /** Properties that Create and its addons share. */
@@ -117,6 +130,8 @@ function placeCreate(state: Record<string, string>, block: Block, { ahead, neare
   if (has('attachment') && onSide) set('facing', DIRECTION_NAMES[opposite(face)]);
   if (has('pointing')) set('pointing', face === UP ? 'down' : 'up');
   if (has('vertical')) set('vertical', String(axisOf(nearest) === 'y'));
+  if (/funnel$/.test(block.path)) set('extracting', 'true');
+  if (/blaze_burner$/.test(block.path)) set('blaze', 'smouldering');
   if (has('shape', 'zo', 'an')) {
     set('shape', onSide ? `a${DIRECTION_NAMES[ahead][0]}` : axisOf(ahead) === 'z' ? 'zo' : 'xo');
   }

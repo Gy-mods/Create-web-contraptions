@@ -25,14 +25,22 @@ export interface PackData {
   data: Uint8Array;
   /** Path, start and length of every file in `data`. */
   index: [path: string, start: number, length: number][];
+  /** Items that probably exist although no translation names them. */
+  unnamed: string[];
+  /** Blocks and items that only work together with other mods, and the namespaces they need. */
+  needs: Record<string, string[]>;
 }
 
 export class Pack {
   readonly info: PackInfo;
   readonly files = new Map<string, Uint8Array>();
+  readonly unnamed: ReadonlySet<string>;
+  readonly needs: Readonly<Record<string, readonly string[]>>;
 
   constructor(source: PackData) {
     this.info = source.info;
+    this.unnamed = new Set(source.unnamed);
+    this.needs = source.needs;
     for (const [path, start, length] of source.index) this.files.set(path, source.data.subarray(start, start + length));
   }
 }

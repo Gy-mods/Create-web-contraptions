@@ -6,3 +6,9 @@ dist/
 
 # Game and mod files belong to their makers and must never be committed.
 *.jar
+
+# tools/registry-dump
+.gradle/
+tools/registry-dump/build/
+tools/registry-dump/run/
+registry-dump.json

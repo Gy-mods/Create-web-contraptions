@@ -115,7 +115,7 @@ describe('blocks that join into larger ones', () => {
   };
   const facesAt = (x: number, y: number, z: number): number => {
     const [opaque, translucent] = [new FaceBuffer(), new FaceBuffer()];
-    addBlock(world.get(x, y, z)!, x, y, z, source, { indexOf: () => 0 } as unknown as Atlas, opaque, translucent);
+    addBlock(world.get(x, y, z)!, x, y, z, source, { indexOf: () => 0 } as unknown as Atlas, { opaque, translucent });
     return opaque.count + translucent.count;
   };
 

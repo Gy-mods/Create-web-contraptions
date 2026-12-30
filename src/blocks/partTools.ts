@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { acrossAxis } from '../kinetics/shapes';
 import type { State } from '../model/blockstates';
 import {
   DOWN, EAST, NORTH, SOUTH, UP, WEST, axisOf, clockwise, directionsOf, opposite, type Axis, type Direction, type Vec3,
 } from '../model/directions';
 import { IDENTITY, centered, multiply, rotateTo, rotationX, rotationY, type Mat } from '../model/mat';
+import type { Spin } from '../model/types';
 
 /* What the tables of code-drawn parts are written with. */
 
@@ -14,6 +16,8 @@ export interface Part {
   color?: Vec3;
   /** True for parts that glow: they have the same brightness on every side. */
   flat?: boolean;
+  /** Set for parts that move while the block turns. */
+  spin?: Spin;
 }
 
 /** What a rule can ask about the block it applies to. */
@@ -43,6 +47,11 @@ export function pitch(d: Direction): number {
 export const part = (name: string, transform: Mat = IDENTITY, color?: Vec3): Part => ({
   model: name.includes(':') ? name.replace(':', ':block/') : `create:block/${name}`, transform, color,
 });
+/** A part that turns around the middle of the block. */
+export const turning = (axis: Axis, by: Spin['by'] = 'block', more: Partial<Spin> = {}): Spin => ({ axis, pivot: [0.5, 0.5, 0.5], by, rate: 1, rest: 'even', ...more });
+/** Lets a part turn. */
+export const spinning = (p: Part, spin: Spin): Part => ({ ...p, spin });
+
 export const turnY = (degrees: number): Mat => centered(rotationY(degrees));
 
 /** For models made facing south. */
@@ -59,18 +68,14 @@ export const plateOn = (d: Direction): Mat => {
   return centered(axisOf(d) === 'y' ? lean : multiply(rotationY(heading(opposite(d))), lean));
 };
 
-export const shaft = (axis: Axis): Part => part('shaft', upright(axis));
-export const halfShaft = (d: Direction): Part => part('shaft_half', fromSouth(d));
-export const cog = (axis: Axis, large = false): Part => part(large ? 'large_cogwheel_shaftless' : 'cogwheel_shaftless', upright(axis));
+export const shaft = (axis: Axis): Part => spinning(part('shaft', upright(axis)), turning(axis));
+export const halfShaft = (d: Direction): Part => spinning(part('shaft_half', fromSouth(d)), turning(axisOf(d), d));
+export const cog = (axis: Axis, large = false): Part =>
+  spinning(part(large ? 'large_cogwheel_shaftless' : 'cogwheel_shaftless', upright(axis)), turning(axis, 'cog', large ? { rest: 'large' } : {}));
 
 /** The shaft axis of blocks with a facing and `axis_along_first`. */
 export function crossAxis({ facing, state }: Context): Axis {
-  const first = state.axis_along_first === 'true';
-  switch (axisOf(facing)) {
-    case 'x': return first ? 'y' : 'z';
-    case 'y': return first ? 'x' : 'z';
-    default: return first ? 'x' : 'y';
-  }
+  return acrossAxis(facing, state.axis_along_first === 'true');
 }
 
 export const sideAxis = (d: Direction): Axis => axisOf(clockwise(d));

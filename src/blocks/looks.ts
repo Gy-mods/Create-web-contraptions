@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { INVISIBLE_TEXTURE, regionTransparency, type Textures, type Transparency } from '../assets/textures';
+import { RPM, SIGNAL } from '../kinetics/kinds';
 import { MISSING_TEXTURE, borderSide, type Baker } from '../model/bake';
 import { countAlternatives, selectModels, type ModelRef, type State } from '../model/blockstates';
 import type { Direction } from '../model/directions';
 import { blockRotation, centered, scaling } from '../model/mat';
 import { resolveTexture, type Model, type ModelLoader } from '../model/models';
-import type { ElementJson, Quad } from '../model/types';
+import type { ElementJson, Quad, Spin } from '../model/types';
 import { Sheets, canConnect, reachOf, type Connection } from './connected';
 import type { Block } from './library';
-import { partsFor } from './parts';
+import { partsFor, wholeSpin } from './parts';
 
 export interface Box {
   min: [number, number, number];
@@ -24,6 +25,8 @@ export interface Face extends Quad {
   area: Uint16Array | null;
   /** Set when the texture can join that of the next block. */
   connection?: Connection;
+  /** Number of the movement in the look's `spins`, for faces that move while the block turns. */
+  move: number;
 }
 
 /** How one block state looks, ready to be placed anywhere. */
@@ -42,6 +45,8 @@ export interface Look {
   occludes: boolean;
   /** The planes in which this block can join its neighbours, with the borders it reaches there. */
   joining: Map<string, number>;
+  /** The different ways in which parts of the block move. */
+  spins: Spin[];
 }
 
 const FULL_ROW = 0xffff;
@@ -75,9 +80,7 @@ export class Looks {
   }
 
   private variations(block: Block, state: State): (Look | undefined)[] {
-    // What a block belongs to matters for its neighbours, not for its own look.
-    const { _group, ...visible } = state;
-    const key = stateKey(block.id, visible);
+    const key = stateKey(block.id, visibleState(state));
     let looks = this.cache.get(key);
     if (!looks) {
       looks = new Array(block.blockstates ? countAlternatives(block.blockstates, state) : 1).fill(undefined);
@@ -94,9 +97,14 @@ export class Looks {
     const refs = block.blockstates ? selectModels(block.blockstates, state, seed) : [];
     for (const ref of refs) this.baker.bake(this.models.get(ref.model), blockRotation(ref.x, ref.y), ref.uvLock, out);
 
+    const whole = wholeSpin(block.namespace, block.path, state);
+    if (whole) {
+      for (let i = 0; i < out.length; i++) out[i] = { ...out[i], cull: -1, ao: false, spin: isShaft(out[i], whole) ? { ...whole, by: 'block', rest: 'even' } : whole };
+    }
+
     const parts = partsFor(block.namespace, block.path, state);
     if (parts) {
-      for (const { model, transform, color, flat } of parts) {
+      for (const { model, transform, color, flat, spin } of parts) {
         // Addons with their own kind of a machine often have their own parts for it.
         const own = `${block.namespace}:block/${block.path}/${model.slice(model.lastIndexOf('/') + 1)}`;
         const used = [own, model].find((m) => this.models.exists(m));
@@ -105,7 +113,8 @@ export class Looks {
         this.baker.bake(this.models.get(used), transform, false, out);
         for (let i = start; i < out.length; i++) {
           // Moving parts are drawn on their own in the game: nothing hides or darkens them.
-          out[i] = { ...out[i], cull: -1, ao: false, color: color ?? out[i].color, shade: out[i].shade && !flat };
+          out[i] = { ...out[i], cull: -1, ao: false, color: color ?? out[i].color, shade: out[i].shade && !flat, spin };
+          if (spin?.axis === 'slide') out[i] = this.onRoll(out[i]);
         }
       }
     } else if (block.namespace !== 'minecraft' && block.namespace !== 'create' && refs.length === 1 && block.blockstates?.exclusive) {
@@ -119,6 +128,13 @@ export class Looks {
       else this.addFallback(block, refs, deep, out);
     }
     return out;
+  }
+
+  /** Belts have a second texture with their pattern twice in a row, to slide along. */
+  private onRoll(quad: Quad): Quad {
+    const texture = `${quad.texture.replace(/_offset$/, '')}_scroll`;
+    if (!this.textures.has(texture)) return { ...quad, spin: undefined };
+    return { ...quad, texture, uv: quad.uv.map((v, i) => (i % 2 ? v / 2 : v)) };
   }
 
   private itemModel(block: Block): Model | null {
@@ -165,6 +181,16 @@ export class Looks {
     const boxes = new Map<number, Box>();
     const bounds: Box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
 
+    const spins: Spin[] = [];
+    const numbers = new Map<string, number>();
+    const moveOf = (spin: Spin | undefined): number => {
+      if (!spin) return -1;
+      const key = JSON.stringify(spin);
+      let move = numbers.get(key);
+      if (move === undefined) numbers.set(key, (move = spins.push(spin) - 1));
+      return move;
+    };
+
     const faces = quads.map((quad): Face => {
       const layer = quad.layer === 'translucent' ? 'translucent' : this.layerOf(block, quad);
       const side = borderSide(quad.pos, quad.normal);
@@ -183,7 +209,7 @@ export class Looks {
         if (v < bounds.min[a]) bounds.min[a] = v;
         if (v > bounds.max[a]) bounds.max[a] = v;
       }
-      return { ...quad, layer, side, area };
+      return { ...quad, layer, side, area, move: moveOf(quad.spin) };
     });
 
     const joining: Look['joining'] = new Map();
@@ -197,7 +223,7 @@ export class Looks {
     const solid = opaque.every(isFull);
     const clear = !solid && covered.some((area, side) => isFull(area) && !isFull(opaque[side]));
     const occludes = solid || (/leaves$/.test(block.path) && covered.every(isFull));
-    return { faces, boxes: boxes.size > MAX_BOXES ? [bounds] : [...boxes.values()], bounds, covered, solid, clear, occludes, joining };
+    return { faces, boxes: boxes.size > MAX_BOXES ? [bounds] : [...boxes.values()], bounds, covered, solid, clear, occludes, joining, spins };
   }
 
   private layerOf(block: Block, quad: Quad): Transparency {
@@ -211,6 +237,18 @@ export class Looks {
     // Some vanilla textures have half see-through pixels that the game never blends.
     return block.namespace === 'minecraft' && !BLENDED.test(block.path) ? 'cutout' : 'translucent';
   }
+}
+
+/** The entries of a state that change how the block looks. Others say what it belongs to, or how fast it turns. */
+export function visibleState(state: State): State {
+  const { _group, [RPM]: _rpm, [SIGNAL]: _signal, ...visible } = state;
+  return visible;
+}
+
+/** The thin square bar in the middle of a cogwheel. It lines up with the shafts next to it, not with the teeth. */
+function isShaft({ pos }: Quad, { axis }: Spin): boolean {
+  const along = 'xyz'.indexOf(axis);
+  return pos.every((v, i) => i % 3 === along || (v > 0.37 && v < 0.63));
 }
 
 export function stateKey(id: string, state: State): string {

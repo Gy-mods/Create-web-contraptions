@@ -46,6 +46,9 @@ export interface Motion {
   second: number;
   network: Network | null;
   jam: Jam | null;
+  /** Blocks with the same number are geared to each other. The number is only good until the next change. */
+  train: number;
+  secondTrain: number;
 }
 
 /** Two parts of blocks that turn together: `a` turns `ratio` times as fast as `b`. */
@@ -55,6 +58,7 @@ interface Bond {
   ratio: number;
 }
 
+const STILL: Motion = { speed: 0, wanted: 0, second: 0, network: null, jam: null, train: -1, secondTrain: -1 };
 const EPSILON = 1e-4;
 /** Every jammed block needs one more round, since things may fit together without it. */
 const MAX_ROUNDS = 64;
@@ -166,7 +170,7 @@ export class Rotation {
       const { x, y, z } = positionOf(key);
       return [...NORMALS, ...DIAGONALS].some((o) => this.motions.get(keyOf(x + o[0], y + o[1], z + o[2]))?.network);
     };
-    for (const [key, jam] of jams) this.motions.set(key, { speed: 0, wanted: 0, second: 0, network: null, jam: pushed(key) ? jam : null });
+    for (const [key, jam] of jams) this.motions.set(key, { ...STILL, jam: pushed(key) ? jam : null });
   }
 
   get moves(): boolean {
@@ -417,13 +421,15 @@ class Round {
       const speed = speedOf(part);
       const second = kinetic.split ? speedOf(part + 1) : speed;
       if (!speed && !second) {
-        this.result.motions.set(key, { speed: 0, wanted: 0, second: 0, network: null, jam: null });
+        this.result.motions.set(key, { ...STILL });
         continue;
       }
       const network = networkOf(speed ? part : part + 1, key);
       network.stress += impactOf(cell.block.id) * Math.abs(speed);
       network.capacity += generatedCapacity(cell.block, cell.state);
-      this.result.motions.set(key, { speed, wanted: speed, second, network, jam: null });
+      const train = this.gears.root(part).root;
+      const secondTrain = kinetic.split ? this.gears.root(part + 1).root : train;
+      this.result.motions.set(key, { speed, wanted: speed, second, network, jam: null, train, secondTrain });
     }
     for (const { shaft, cell, key } of this.poweredShafts()) networkOf(shaft.part, key).capacity += generatedCapacity(cell.block, cell.state);
     for (const network of networks.values()) {

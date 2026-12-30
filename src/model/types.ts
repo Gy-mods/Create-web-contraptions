@@ -27,6 +27,28 @@ export interface Quad {
   group: number;
   /** Overrides the transparency worked out from the texture. */
   layer?: 'solid' | 'cutout' | 'translucent';
+  /** Set for parts that move while the block turns. */
+  spin?: Spin;
+}
+
+/** How a part of a block moves. */
+export interface Spin {
+  /** It turns around this axis, through the pivot. Belts slide along instead. */
+  axis: 'x' | 'y' | 'z' | 'slide';
+  /** In block units. */
+  pivot: Vec3;
+  /**
+   * What moves it: the block, its cogwheel, the shaft on one side (a direction), or something that
+   * follows from the speed: the propeller of a fan, or the pointer of a gauge.
+   */
+  by: 'block' | 'cog' | 'fan' | 'speedometer' | 'stressometer' | 0 | 1 | 2 | 3 | 4 | 5;
+  /** How fast it moves compared to that. Negative turns the other way. */
+  rate: number;
+  /**
+   * How it stands. Teeth and shafts of every second block are turned a little, so that cogwheels
+   * mesh. For belts this is where their pattern starts.
+   */
+  rest: 'even' | 'large' | number;
 }
 
 /** A placement in the inventory, in hand and so on, as written in model files. */

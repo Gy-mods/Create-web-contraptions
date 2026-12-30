@@ -3,6 +3,7 @@ import type { Block, Library } from '../blocks/library';
 import { connect, isMerging, type Surroundings } from '../blocks/connections';
 import { isFull, type Looks } from '../blocks/looks';
 import { placementState } from '../blocks/placement';
+import { align, beltBetween, encase, hasRoom, isBeltEnd, snap, type BeltProblem, type Click, type Room } from '../kinetics/placing';
 import type { State } from '../model/blockstates';
 import { DIRECTIONS, DOWN, UP, axisOf, directionFromName, opposite, type Direction, type Vec3 } from '../model/directions';
 import { keyOf, positionOf, step, type Cell, type Position, type World } from './world';
@@ -24,6 +25,8 @@ export interface Target {
   face: Direction;
   /** Where on the block the pointer is, 0 to 1 upwards. */
   height: number;
+  /** The same in all three directions, measured from the block's lower corner. */
+  at?: Readonly<Vec3>;
   look: Readonly<Vec3>;
 }
 
@@ -61,6 +64,18 @@ export class Editor {
       if (stacked) return new Map([[keyOf(target.position.x, target.position.y, target.position.z), stacked]]);
     }
 
+    const room = this.room;
+    const click: Click = { ...target, at: target.at ?? [0.5, target.height, 0.5] };
+    if (clicked && target.position.y >= 0) {
+      const cased = encase(block, clicked, target.position, room, (id) => this.library.block(id));
+      if (cased) return new Map([[keyOf(target.position.x, target.position.y, target.position.z), cased]]);
+      const better = snap(block, click, room);
+      if (better) {
+        const state = turned(block, { ...block.defaultState, axis: better.axis }, turns);
+        return new Map([[keyOf(better.position.x, better.position.y, better.position.z), { block, state }]]);
+      }
+    }
+
     const replace = !!clicked && target.position.y >= 0 && REPLACEABLE.test(clicked.block.path) && clicked.block !== block;
     const at = replace ? target.position : step(target.position, face);
     if (!this.world.isBuildable(at)) return null;
@@ -73,9 +88,9 @@ export class Editor {
 
     let placed = block;
     if (axisOf(face) !== 'y' && !replace) placed = this.library.block(block.wallBlock ?? '') ?? block;
-    let state = placementState(placed, { look: target.look, face: replace ? UP : face, height: target.height });
-    for (let i = 0; i < turns; i++) state = turn(placed, state);
-    const cell: Cell = { block: placed, state };
+    const state = align(placed, placementState(placed, { look: target.look, face: replace ? UP : face, height: target.height }), at, click, room);
+    const cell: Cell = { block: placed, state: turned(placed, state, turns) };
+    if (!hasRoom(cell, at, room)) return null;
     const plan: Plan = new Map([[keyOf(at.x, at.y, at.z), cell]]);
 
     const other = companion(cell, at);
@@ -86,6 +101,29 @@ export class Editor {
       plan.set(keyOf(other.position.x, other.position.y, other.position.z), { block: placed, state: other.state });
     }
     return plan;
+  }
+
+  private readonly room: Room = {
+    at: (p) => (p.y < 0 ? undefined : this.world.at(p)),
+    isFree: (p) => {
+      const there = this.world.at(p);
+      return this.world.isBuildable(p) && (!there || REPLACEABLE.test(there.block.path));
+    },
+  };
+
+  /** What a belt between two shafts would look like, or why there cannot be one. */
+  belt(block: Block, from: Position, to: Position): Plan | BeltProblem {
+    return beltBetween(block, from, to, this.room);
+  }
+
+  /** True when a belt can start or end at this block. */
+  takesBelt(p: Position): boolean {
+    return isBeltEnd(this.room.at(p));
+  }
+
+  /** Carries out something that was planned before. */
+  carryOut(plan: Plan): void {
+    this.commit(plan);
   }
 
   place(target: Target, block: Block, turns = 0): boolean {
@@ -257,6 +295,11 @@ export class Editor {
     }
     return null;
   }
+}
+
+function turned(block: Block, state: State, turns: number): State {
+  for (let i = 0; i < turns; i++) state = turn(block, state);
+  return state;
 }
 
 function matches(state: State, wanted: State): boolean {

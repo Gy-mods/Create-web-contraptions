@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Textures } from '../assets/textures';
 import type { Box, Looks } from '../blocks/looks';
+import type { Rotation } from '../kinetics/network';
 import type { Vec3 } from '../model/directions';
 import { raycast, type Hit } from '../world/raycast';
 import { positionOf, type Cell, type World } from '../world/world';
@@ -10,6 +11,7 @@ import { Atlas } from './atlas';
 import { Chunks } from './chunks';
 import { createGhostMaterial, createMaterials, type BlockMaterial } from './materials';
 import { FaceBuffer, addBlock } from './mesher';
+import { Rotors } from './rotors';
 
 // Colours are used exactly as written, everywhere.
 THREE.ColorManagement.enabled = false;
@@ -47,6 +49,8 @@ export class Viewport {
   private materials: BlockMaterial[] = [];
   private ghostMaterial: BlockMaterial | null = null;
   private looks: Looks | null = null;
+  private rotors: Rotors | null = null;
+  private lastTick = 0;
 
   private dirty = true;
   private pointer: { x: number; y: number } | null = null;
@@ -98,10 +102,12 @@ export class Viewport {
     this.looks = looks;
     this.atlas = new Atlas(textures, Math.min(8192, this.renderer.capabilities.maxTextureSize));
     this.atlas.onAnimate = () => this.invalidate();
-    const { opaque, translucent } = createMaterials(this.atlas);
+    this.rotors?.dispose();
+    this.rotors = new Rotors();
+    const materials = createMaterials(this.atlas, this.rotors);
     this.ghostMaterial = createGhostMaterial(this.atlas);
-    this.materials = [opaque, translucent, this.ghostMaterial];
-    this.chunks = new Chunks(this.world, looks, this.atlas, { opaque, translucent }, () => {
+    this.materials = [materials.opaque, materials.translucent, materials.moving.opaque, materials.moving.translucent, this.ghostMaterial];
+    this.chunks = new Chunks(this.world, looks, this.atlas, materials, this.rotors, () => {
       this.hovered = '';
       this.invalidate();
     });
@@ -111,6 +117,12 @@ export class Viewport {
 
   invalidate(): void {
     this.dirty = true;
+  }
+
+  /** Shows how fast everything turns. */
+  setRotation(rotation: Rotation): void {
+    this.chunks?.setRotation(rotation);
+    this.invalidate();
   }
 
   /** Points the camera at the whole platform. */
@@ -186,7 +198,7 @@ export class Viewport {
       const alone = { cell: () => undefined, look: this.chunks.look.bind(this.chunks) };
       for (const [key, cell] of plan) {
         const p = positionOf(key);
-        if (cell) addBlock(cell, p.x, p.y, p.z, alone, this.atlas, buffer, buffer);
+        if (cell) addBlock(cell, p.x, p.y, p.z, alone, this.atlas, { opaque: buffer, translucent: buffer });
       }
       if (buffer.count) {
         const mesh = new THREE.Mesh(buffer.toGeometry(), this.ghostMaterial);
@@ -227,10 +239,16 @@ export class Viewport {
   private tick(time: number): void {
     this.controls.update();
     this.atlas?.animate(Math.floor((time / 1000) * TICKS_PER_SECOND));
-    if (!this.dirty) return;
+    // After a pause, for example in another tab, machines go on from where they were.
+    const seconds = Math.min(0.1, (time - this.lastTick) / 1000);
+    this.lastTick = time;
+    if (this.dirty) {
+      this.camera.updateMatrixWorld();
+      this.chunks?.update(this.camera);
+    }
+    const turning = this.rotors?.advance(seconds);
+    if (!this.dirty && !turning) return;
     this.dirty = false;
-    this.camera.updateMatrixWorld();
-    this.chunks?.update(this.camera);
     this.atlas?.upload();
     this.renderer.render(this.scene, this.camera);
   }

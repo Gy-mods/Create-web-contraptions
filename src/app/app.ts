@@ -5,6 +5,7 @@ import { Pack, type PackData } from '../assets/pack';
 import { CREATE, MINECRAFT, type Source } from '../assets/sources';
 import { Store } from '../assets/store';
 import { stateKey } from '../blocks/looks';
+import { Rotation } from '../kinetics/network';
 import type { State } from '../model/blockstates';
 import type { Vec3 } from '../model/directions';
 import { Viewport, type HoverStyle } from '../render/viewport';
@@ -44,6 +45,8 @@ export class App {
   private tool: Tool = 'place';
   private turns = 0;
   private hovered: { hit: Hit; look: Vec3 } | null = null;
+  /** How fast everything turns right now. */
+  private rotation = new Rotation([]);
   private inspected: Position | null = null;
   private saveTimer = 0;
   private savingFails = false;
@@ -367,6 +370,8 @@ export class App {
   }
 
   private worldChanged(): void {
+    this.rotation = new Rotation(this.world.entries());
+    this.viewport.setRotation(this.rotation);
     this.toolbar.setHistory(!!this.editor?.canUndo, !!this.editor?.canRedo);
     this.toolbar.setSize(this.world.size);
     if (this.inspected) {

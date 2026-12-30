@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { DOWN, HORIZONTAL, UP, axisOf, directionsOf, opposite, type Direction, type Vec3 } from '../model/directions';
 import { IDENTITY, around, centered, chain, multiply, rotation, rotationX, rotationY, rotationZ, scaling, translation, type Mat } from '../model/mat';
+import { acrossAxis } from '../kinetics/shapes';
 import {
-  crossAxis, fromSouth, halfShaft, heading, part, pitch, plateOn, shaft, southUp, turnY, upTo, type Part, type Rule, type RuleTable,
+  crossAxis, fromSouth, halfShaft, heading, part, pitch, plateOn, shaft, southUp, spinning, turnY, turning, upTo, type Part, type Rule, type RuleTable,
 } from './partTools';
 
 /*
@@ -35,9 +36,9 @@ const propeller: Rule = ({ facing, path, state }) => {
   const turn = axisOf(facing) === 'y' ? rotationX(pitch(back)) : rotationY(heading(back));
   return [
     halfShaft(back),
-    part(`aeronautics:${path}/propeller${state.reversed === 'true' ? '_reversed' : ''}`, chain(
+    spinning(part(`aeronautics:${path}/propeller${state.reversed === 'true' ? '_reversed' : ''}`, chain(
       centered(turn), translation(0, 0, -3 / 16), centered(rotationX(-90 - pitch(facing))), southUp(facing),
-    )),
+    )), turning(axisOf(facing), 'block', { rest: 0 })),
   ];
 };
 
@@ -47,7 +48,10 @@ const smartPropeller: Rule = ({ axis, state }) => {
   return [
     // The mod draws the shaft at the bottom even when the propeller hangs from above.
     halfShaft(hangs ? UP : DOWN),
-    part(`aeronautics:smart_propeller/propeller${state.reversed === 'true' ? '_reversed' : ''}`, multiply(place, translation(0, 0.625, 0))),
+    spinning(
+      part(`aeronautics:smart_propeller/propeller${state.reversed === 'true' ? '_reversed' : ''}`, multiply(place, translation(0, 0.625, 0))),
+      turning('y', 'block', { rest: 0 }),
+    ),
     part('aeronautics:smart_propeller/hinge', multiply(place, translation(0, -1 / 16, 0))),
   ];
 };
@@ -74,7 +78,7 @@ const cannon: Rule = (c) => {
   const at = (name: string, m: Mat = IDENTITY): Part => part(`aeronautics:mounted_potato_cannon/partials/${name}`, multiply(place, m));
   const pressed = translation(0, -0.15, 0);
   return [
-    shaft(crossAxis(c)), at('barrel'), at('cog'),
+    shaft(crossAxis(c)), at('barrel'), spinning(at('cog'), turning(crossAxis(c))),
     at('bellow', pressed), at('bellow', multiply(centered(rotationZ(180)), pressed)),
   ];
 };
@@ -113,19 +117,19 @@ const wheelMount: Rule = ({ facing }) => {
 // Simulated
 
 const swivelBearing: Rule = ({ facing, state }) => {
-  const stub = (d: Direction): Part => part('simulated:pedal_shaft/shaft_sixteenth', fromSouth(d));
+  const stub = (d: Direction): Part => spinning(part('simulated:pedal_shaft/shaft_sixteenth', fromSouth(d)), turning(axisOf(d)));
   const back = opposite(facing);
-  return [stub(back), part('simulated:swivel_bearing/ironcog', upTo(back)), ...(state.assembled === 'true' ? [] : [stub(facing)])];
+  return [stub(back), spinning(part('simulated:swivel_bearing/ironcog', upTo(back)), turning(axisOf(back))), ...(state.assembled === 'true' ? [] : [stub(facing)])];
 };
 
 const ropeWinch: Rule = ({ facing, state }) => {
   const first = state.axis_along_first === 'true';
   const upright = axisOf(facing) === 'y';
-  return [part('simulated:rope_winch/shaft', centered(chain(
+  return [spinning(part('simulated:rope_winch/shaft', centered(chain(
     rotationZ(facing === UP ? 270 : facing === DOWN ? 90 : 0),
     rotationY(heading(facing) + (upright && !first ? 90 : 0)),
     rotationZ(first !== (axisOf(facing) === 'z') ? 90 : 0),
-  )))];
+  ))), turning(acrossAxis(facing, first)))];
 };
 
 const gearshift: Rule = (c) => {
@@ -146,7 +150,8 @@ const augerCog: Rule = ({ axis }) => {
     centered(multiply(fromNorth(end), rotationX(flip - (axis === 'y' ? 0 : 90)))), southUp(end),
   ));
   // Only one of the mod's two ways to draw this block has the shaft. It is the one most players see.
-  return [shaft(axis), part('simulated:auger_shaft/cog', centered(multiply(fromNorth(end), rotationX(-90)))), light(0), light(180)];
+  const teeth = spinning(part('simulated:auger_shaft/cog', centered(multiply(fromNorth(end), rotationX(-90)))), turning(axis, 'cog'));
+  return [shaft(axis), teeth, light(0), light(180)];
 };
 
 const engine: Rule = ({ facing, state }) => {
@@ -250,11 +255,11 @@ export const AERONAUTICS_RULES: RuleTable = [
   [/^wheel_mount$/, wheelMount],
 
   [/^swivel_bearing$/, swivelBearing],
-  [/^swivel_bearing_link_block$/, ({ facing }) => [part('simulated:pedal_shaft/shaft_sixteenth', fromSouth(facing))]],
+  [/^swivel_bearing_link_block$/, ({ facing }) => [spinning(part('simulated:pedal_shaft/shaft_sixteenth', fromSouth(facing)), turning(axisOf(facing)))]],
   [/^torsion_spring$/, ({ facing }) => [halfShaft(facing), halfShaft(opposite(facing)), part('simulated:torsion_spring/spring', plateOn(facing))]],
   [/^rope_winch$/, ropeWinch],
   [/^directional_gearshift$/, gearshift],
-  [/^analog_transmission$/, ({ axis }) => [shaft(axis), part('simulated:analog_transmission/gear', upTo(directionsOf(axis)[1]))]],
+  [/^analog_transmission$/, ({ axis }) => [shaft(axis), spinning(part('simulated:analog_transmission/gear', upTo(directionsOf(axis)[1])), turning(axis, 'cog'))]],
   [/^auger_shaft$/, ({ axis }) => [shaft(axis)]],
   [/^auger_cog$/, augerCog],
   [/_portable_engine$/, engine],

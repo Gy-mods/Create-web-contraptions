@@ -4,8 +4,11 @@ import { joinedTexture } from '../blocks/connected';
 import { hides, type Face, type Look } from '../blocks/looks';
 import { blockTint } from '../blocks/tints';
 import { NORMALS, nearestDirection, opposite, type Direction } from '../model/directions';
+import { around, rotation, transformPoint, transformVector } from '../model/mat';
+import type { Spin } from '../model/types';
 import type { Cell } from '../world/world';
 import type { Atlas } from './atlas';
+import { restAngle } from './rotors';
 
 /** Brightness that a solid block leaves in the corners around it. */
 const CORNER = 0.2;
@@ -14,6 +17,19 @@ const CORNER = 0.2;
 export interface MeshSource {
   cell(x: number, y: number, z: number): Cell | undefined;
   look(cell: Cell, x: number, y: number, z: number): Look;
+}
+
+/** Where the faces of a block go. */
+export interface Target {
+  opaque: FaceBuffer;
+  translucent: FaceBuffer;
+  /** For parts that turn. Without it they are drawn standing still. */
+  moving?: {
+    opaque: FaceBuffer;
+    translucent: FaceBuffer;
+    /** The number under which the graphics card finds the angle of a part. */
+    slot(cell: Cell, x: number, y: number, z: number, spin: Spin): number;
+  };
 }
 
 /** A texture coordinate as a 16 bit number. */
@@ -29,18 +45,26 @@ export class FaceBuffer {
   private color = new Uint8Array(1024 * 16);
   private sprite = new Float32Array(1024 * 4);
   private index = new Uint32Array(1024 * 6);
+  /** For parts that turn: their middle, and which angle and axis they turn with. */
+  private spin: Float32Array;
   /** Middle of each face, to sort see-through ones by distance. */
   centers: number[] = [];
   count = 0;
+
+  constructor(private readonly moving = false) {
+    this.spin = new Float32Array(moving ? 1024 * 16 : 0);
+  }
 
   /**
    * @param light brightness of the four corners.
    * @param solid true for faces whose alpha channel does not matter.
    */
-  add(face: Face, x: number, y: number, z: number, sprite: number, light: readonly number[], tint: readonly number[], solid: boolean): void {
+  add(face: Face, x: number, y: number, z: number, sprite: number, light: readonly number[], tint: readonly number[], solid: boolean, spin?: Spin, slot = 0): void {
     const n = this.count++;
     if (n * 12 >= this.position.length) this.grow();
-    const { pos, uv, normal } = face;
+    const { pos, uv, normal, normals } = face;
+    // Parts that turn get their brightness while drawing, by the way they point at that moment.
+    const flags = this.moving ? (solid ? 85 : 0) + (face.shade ? 170 : 0) : solid ? 255 : 0;
     let cx = 0;
     let cy = 0;
     let cz = 0;
@@ -62,7 +86,13 @@ export class FaceBuffer {
       cx += px / 4;
       cy += py / 4;
       cz += pz / 4;
-      for (let a = 0; a < 3; a++) this.normal[v * 4 + a] = normal[a] * 127;
+      for (let a = 0; a < 3; a++) this.normal[v * 4 + a] = (this.moving && normals ? normals[i * 3 + a] : normal[a]) * 127;
+      if (spin) {
+        this.spin[v * 4] = x + spin.pivot[0];
+        this.spin[v * 4 + 1] = y + spin.pivot[1];
+        this.spin[v * 4 + 2] = z + spin.pivot[2];
+        this.spin[v * 4 + 3] = slot * 4 + AXES.indexOf(spin.axis);
+      }
       this.uv[v * 2] = uv[i * 2];
       this.uv[v * 2 + 1] = uv[i * 2 + 1];
       this.bounds[v * 4] = share(lowU);
@@ -70,7 +100,7 @@ export class FaceBuffer {
       this.bounds[v * 4 + 2] = share(highU);
       this.bounds[v * 4 + 3] = share(highV);
       for (let c = 0; c < 3; c++) this.color[v * 4 + c] = Math.min(255, Math.round(light[i] * tint[c] * 255));
-      this.color[v * 4 + 3] = solid ? 255 : 0;
+      this.color[v * 4 + 3] = flags;
       this.sprite[v] = sprite;
     }
     // Split along the diagonal that keeps corner shadows even.
@@ -92,6 +122,7 @@ export class FaceBuffer {
     this.color = twice(this.color);
     this.sprite = twice(this.sprite);
     this.index = twice(this.index);
+    this.spin = twice(this.spin);
   }
 
   /** Copies the collected faces into a geometry. */
@@ -104,6 +135,7 @@ export class FaceBuffer {
     g.setAttribute('bounds', new THREE.BufferAttribute(this.bounds.slice(0, vertices * 4), 4, true));
     g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, vertices * 4), 4, true));
     g.setAttribute('sprite', new THREE.BufferAttribute(this.sprite.slice(0, vertices), 1));
+    if (this.moving) g.setAttribute('spin', new THREE.BufferAttribute(this.spin.slice(0, vertices * 4), 4));
     g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.count * 6), 1));
     g.computeBoundingSphere();
     return g;
@@ -116,19 +148,38 @@ export function directionalLight(x: number, y: number, z: number): number {
 }
 
 const WHITE = [1, 1, 1] as const;
+const BRIGHT = [1, 1, 1, 1] as const;
+/** The order in which the shader knows them. */
+const AXES: readonly Spin['axis'][] = ['x', 'y', 'z', 'slide'];
 
 /** Adds all visible faces of one block. */
-export function addBlock(cell: Cell, x: number, y: number, z: number, source: MeshSource, atlas: Atlas, opaque: FaceBuffer, translucent: FaceBuffer): void {
+export function addBlock(cell: Cell, x: number, y: number, z: number, source: MeshSource, atlas: Atlas, { opaque, translucent, moving }: Target): void {
   const look = source.look(cell, x, y, z);
+  const slots = moving ? look.spins.map((spin) => moving.slot(cell, x, y, z, spin)) : [];
   for (const face of look.faces) {
-    if (isHidden(face, cell, x, y, z, source)) continue;
+    const spin = look.spins[face.move];
+    if (!spin && isHidden(face, cell, x, y, z, source)) continue;
     const tint = blockTint(cell.block.id, face.tint, cell.state);
     const color = face.color ? (tint ? [tint[0] * face.color[0], tint[1] * face.color[1], tint[2] * face.color[2]] : face.color) : (tint ?? WHITE);
-    const light = lightOf(face, x, y, z, source);
-    const buffer = face.layer === 'translucent' ? translucent : opaque;
     const texture = face.connection ? joinedTexture(face.connection, cell, x, y, z, source) : face.texture;
-    buffer.add(face, x, y, z, atlas.indexOf(texture), light, color, face.layer === 'solid');
+    const sprite = atlas.indexOf(texture);
+    const clear = face.layer === 'translucent';
+    if (spin && moving) {
+      (clear ? moving.translucent : moving.opaque).add(face, x, y, z, sprite, BRIGHT, color, face.layer === 'solid', spin, slots[face.move]);
+      continue;
+    }
+    const placed = spin ? atRest(face, spin, x, y, z) : face;
+    (clear ? translucent : opaque).add(placed, x, y, z, sprite, lightOf(placed, x, y, z, source), color, face.layer === 'solid');
   }
+}
+
+/** A face of a part that turns, in the position it has while nothing turns it. */
+function atRest(face: Face, spin: Spin, x: number, y: number, z: number): Face {
+  const angle = restAngle(spin, x, y, z);
+  if (!angle || spin.axis === 'slide') return face;
+  const turn = around(rotation(spin.axis, angle), ...spin.pivot);
+  const each = (list: readonly number[], move: typeof transformPoint): number[] => [0, 3, 6, 9].flatMap((i) => move(turn, list[i], list[i + 1], list[i + 2]));
+  return { ...face, pos: each(face.pos, transformPoint), normal: transformVector(turn, ...face.normal), normals: face.normals && each(face.normals, transformVector) };
 }
 
 /** True for faces that lie against another block and cannot be seen. */

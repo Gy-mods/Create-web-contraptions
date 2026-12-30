@@ -41,7 +41,7 @@ function run(...lines: string[]) {
   });
   const rotation = new Rotation(cells);
   const motion = (i: number) => rotation.motions.get(cells[i][0])!;
-  return { rotation, motion, speeds: cells.map((_, i) => Math.round(motion(i).speed * 1000) / 1000 + 0), kinetic: (i: number) => kineticOf(cells[i][1].block, cells[i][1].state)! };
+  return { rotation, motion, speeds: cells.map((_, i) => Math.round((motion(i)?.speed ?? 0) * 1000) / 1000 + 0), kinetic: (i: number) => kineticOf(cells[i][1].block, cells[i][1].state)! };
 }
 
 describe('rotation compared with the real game', () => {

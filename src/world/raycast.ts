@@ -8,6 +8,8 @@ export interface Hit {
   face: Direction;
   /** Height of the hit within the block, 0 to 1. */
   height: number;
+  /** The point that was hit, measured from the block's lower corner. */
+  at: Vec3;
   distance: number;
 }
 
@@ -61,8 +63,8 @@ export function raycast(
     for (const box of look(cell, x, y, z).boxes) {
       const hit = hitBox(origin, dir, box, x, y, z);
       if (hit && (!best || hit.distance < best.distance)) {
-        const height = origin[1] + dir[1] * hit.distance - y;
-        best = { position: { x, y, z }, face: hit.face, height, distance: hit.distance };
+        const at: Vec3 = [x, y, z].map((corner, a) => origin[a] + dir[a] * hit.distance - corner) as Vec3;
+        best = { position: { x, y, z }, face: hit.face, height: at[1], at, distance: hit.distance };
       }
     }
   };

@@ -59,7 +59,7 @@ void main() {
   n = normalize(n);
   float light = flags >= 2 ? dot(n * n, vec3(0.6, n.y > 0.0 ? 1.0 : 0.5, 0.8)) : 1.0;
   // Overstressed machines glow red.
-  vColor = vec4(color.rgb * light * mix(vec3(1.0), vec3(1.35, 0.5, 0.42), angle.y), float(flags % 2));
+  vColor = vec4(color.rgb * light * mix(vec3(1.0), vec3(1.2, 0.58, 0.52), angle.y), float(flags % 2));
 #endif
   // Previews are drawn a hair larger so they never flicker against the blocks behind them.
   gl_Position = projectionMatrix * modelViewMatrix * vec4(at3 + normal * uLift, 1.0);

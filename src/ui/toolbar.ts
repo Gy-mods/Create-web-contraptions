@@ -13,23 +13,28 @@ export interface ToolbarActions {
   resize(size: number): void;
   frame(): void;
   flat(on: boolean): void;
+  goggles(on: boolean): void;
 }
 
 const CONTROLS: [string, string][] = [
-  ['Left click', 'Place a block, or use the chosen tool'],
-  ['Right click', 'Break a block'],
+  ['Right click', 'Place a block, or use the chosen tool'],
+  ['Left click', 'Break a block'],
+  ['Right click on a number', 'Set the speed of a motor'],
   ['Middle click', 'Pick the block under the pointer'],
-  ['Drag', 'Look around'],
+  ['Left drag', 'Look around'],
   ['Right drag', 'Move the view'],
   ['Wheel', 'Zoom'],
   ['R', 'Turn the block before placing it'],
   ['1 – 9', 'Quick slots'],
+  ['E', 'Menu of the block under the pointer'],
+  ['G', 'Goggles: speed and stress on or off'],
   ['B / X / T', 'Build, break, wrench'],
   ['Ctrl Z / Y', 'Undo, redo'],
   ['F', 'Show the whole platform'],
 ];
 const TOUCH_CONTROLS: [string, string][] = [
   ['Tap', 'Place a block, or use the chosen tool'],
+  ['Tap the middle of a motor', 'Set its speed'],
   ['One finger', 'Look around'],
   ['Two fingers', 'Move and zoom'],
   ['Wrench', 'Tap a block to turn it'],
@@ -42,6 +47,7 @@ export class Toolbar {
   private readonly undoButton: HTMLButtonElement;
   private readonly redoButton: HTMLButtonElement;
   private readonly flatButton: HTMLButtonElement;
+  private readonly gogglesButton: HTMLButtonElement;
   private readonly sizeInput: HTMLInputElement;
   private readonly sizeText = h('output');
   private readonly popovers: { button: HTMLButtonElement; panel: HTMLElement }[] = [];
@@ -59,6 +65,10 @@ export class Toolbar {
     this.undoButton = button('undo', 'Undo', 'Ctrl Z', () => actions.undo());
     this.redoButton = button('redo', 'Redo', 'Ctrl Y', () => actions.redo());
     this.flatButton = button('flat', 'Flat view, like in ponder scenes', '', () => actions.flat(this.flatButton.getAttribute('aria-pressed') !== 'true'));
+
+    this.gogglesButton = button('goggles', 'Goggles: show speed and stress', 'G', () => actions.goggles(this.gogglesButton.getAttribute('aria-pressed') !== 'true'));
+    // They show what the pointer rests on, and a finger never rests on anything.
+    this.gogglesButton.classList.add('for-mouse');
 
     this.sizeInput = h('input', {
       type: 'range', min: String(MIN_SIZE), max: String(MAX_SIZE), step: '1', aria: { label: 'Platform size' },
@@ -86,6 +96,7 @@ export class Toolbar {
       h('div', { class: 'tool-group' },
         button('frame', 'Show the whole platform', 'F', () => actions.frame()),
         this.flatButton,
+        this.gogglesButton,
         this.popover(button('help', 'Controls', '', () => this.toggle(1)), help),
       ),
     );
@@ -126,6 +137,10 @@ export class Toolbar {
   setSize(size: number): void {
     this.sizeInput.value = String(size);
     this.sizeText.textContent = `${size} × ${size}`;
+  }
+
+  setGoggles(on: boolean): void {
+    this.gogglesButton.setAttribute('aria-pressed', String(on));
   }
 
   setFlat(on: boolean): void {

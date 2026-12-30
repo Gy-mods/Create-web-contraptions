@@ -37,6 +37,8 @@ export type Plan = Map<number, Cell>;
 export class Editor {
   private undoStack: Change[][] = [];
   private redoStack: Change[][] = [];
+  /** What the newest step belongs to, while more changes of the same kind may be added to it. */
+  private open = '';
   private readonly around: Surroundings;
 
   constructor(readonly world: World, private readonly library: Library, private readonly looks: Looks) {
@@ -163,6 +165,19 @@ export class Editor {
     this.commit(changes, keep);
   }
 
+  /**
+   * Sets the speed of a motor or something like it. Changes made while a slider is being dragged
+   * end up in one step, so that they are undone together.
+   */
+  setValue(p: Position, name: string, value: string, done: boolean): void {
+    const cell = this.world.at(p);
+    if (!cell || p.y < 0) return;
+    const key = keyOf(p.x, p.y, p.z);
+    const topic = `${key} ${name}`;
+    if (cell.state[name] !== value) this.commit(new Map([[key, { block: cell.block, state: { ...cell.state, [name]: value } }]]), true, topic);
+    if (done) this.open = '';
+  }
+
   /** Turns a placed block a step further around. */
   rotate(p: Position): boolean {
     const cell = this.world.at(p);
@@ -192,6 +207,7 @@ export class Editor {
   }
 
   undo(): boolean {
+    this.open = '';
     const step = this.undoStack.pop();
     if (!step) return false;
     this.redoStack.push(step);
@@ -200,6 +216,7 @@ export class Editor {
   }
 
   redo(): boolean {
+    this.open = '';
     const step = this.redoStack.pop();
     if (!step) return false;
     this.undoStack.push(step);
@@ -266,14 +283,20 @@ export class Editor {
     return next;
   }
 
-  private commit(plan: ReadonlyMap<number, Cell | undefined>, keep = false): void {
+  private commit(plan: ReadonlyMap<number, Cell | undefined>, keep = false, topic = ''): void {
     const changes: Change[] = [];
     for (const [key, after] of this.preview(plan, keep)) {
       const before = this.world.at(positionOf(key));
       if (before !== after) changes.push([key, before, after]);
     }
     if (!changes.length) return;
-    this.undoStack.push(changes);
+    const last = this.undoStack[this.undoStack.length - 1];
+    if (topic && topic === this.open && last) {
+      const known = new Map(last.map((change) => [change[0], change]));
+      for (const [key, before, after] of changes) known.set(key, [key, known.has(key) ? known.get(key)![1] : before, after]);
+      this.undoStack[this.undoStack.length - 1] = [...known.values()];
+    } else this.undoStack.push(changes);
+    this.open = topic;
     if (this.undoStack.length > HISTORY) this.undoStack.shift();
     this.redoStack = [];
     this.world.apply(changes.map(([key, , after]) => [key, after] as const));

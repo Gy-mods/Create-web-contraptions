@@ -6,12 +6,13 @@ import type { Box, Looks } from '../blocks/looks';
 import type { Rotation } from '../kinetics/network';
 import type { Vec3 } from '../model/directions';
 import { raycast, type Hit } from '../world/raycast';
-import { positionOf, type Cell, type World } from '../world/world';
+import { positionOf, type Cell, type Position, type World } from '../world/world';
 import { Atlas } from './atlas';
 import { Chunks } from './chunks';
 import { createGhostMaterial, createMaterials, type BlockMaterial } from './materials';
 import { FaceBuffer, addBlock } from './mesher';
 import { Rotors } from './rotors';
+import { LARGEST, READABLE, ValueBox, WIDTH, type ValueSign } from './valueBox';
 
 // Colours are used exactly as written, everywhere.
 THREE.ColorManagement.enabled = false;
@@ -43,6 +44,10 @@ export class Viewport {
   private readonly outline: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly ghost = new THREE.Group();
   private readonly background: THREE.Mesh;
+  private readonly sign = new ValueBox();
+  /** Outlines around blocks that cannot turn. */
+  private readonly jams = new THREE.Group();
+  private readonly mark: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 
   private atlas: Atlas | null = null;
   private chunks: Chunks | null = null;
@@ -71,7 +76,9 @@ export class Viewport {
 
     this.background = createBackground();
     this.outline = createOutline();
-    this.scene.add(this.background, this.outline, this.ghost);
+    this.mark = createOutline();
+    this.mark.material.color.setHex(OUTLINE_COLORS.turn);
+    this.scene.add(this.background, this.outline, this.ghost, this.sign.mesh, this.jams, this.mark);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -122,6 +129,47 @@ export class Viewport {
   /** Shows how fast everything turns. */
   setRotation(rotation: Rotation): void {
     this.chunks?.setRotation(rotation);
+    for (const old of this.jams.children as THREE.Mesh[]) {
+      old.geometry.dispose();
+      (old.material as THREE.Material).dispose();
+    }
+    this.jams.clear();
+    for (const [key, { jam }] of rotation.motions) {
+      const p = positionOf(key);
+      const cell = jam && this.world.at(p);
+      if (!cell || !this.looks || this.jams.children.length > 200) continue;
+      const outline = createOutline();
+      placeOutline(outline, this.looks.get(cell.block, cell.state).bounds, p.x, p.y, p.z);
+      outline.material.color.setHex(OUTLINE_COLORS.break);
+      outline.visible = true;
+      this.jams.add(outline);
+    }
+    this.invalidate();
+  }
+
+  /** Signs far away are drawn larger, so that they can be read. */
+  signScale({ x, y, z }: Position): number {
+    const { clientHeight } = this.host;
+    const distance = this.camera.position.distanceTo(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5));
+    const visible = this.isFlat
+      ? (this.orthographic.top - this.orthographic.bottom) / this.orthographic.zoom
+      : 2 * distance * Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW / 2));
+    return Math.min(LARGEST, Math.max(1, (READABLE * visible) / (WIDTH * clientHeight)));
+  }
+
+  /** Shows a sign with a value on the side of a block. */
+  setSign(sign: ValueSign | null, look: Vec3): void {
+    const cell = sign && this.world.at(sign.position);
+    if (sign && cell && this.looks) this.sign.show(sign, this.looks.get(cell.block, cell.state).bounds, look, this.signScale(sign.position));
+    else this.sign.hide();
+    this.invalidate();
+  }
+
+  /** Marks a block, such as the first shaft of a belt. */
+  setMark(p: Position | null): void {
+    const cell = p && this.world.at(p);
+    this.mark.visible = !!cell;
+    if (p && cell && this.looks) placeOutline(this.mark, this.looks.get(cell.block, cell.state).bounds, p.x, p.y, p.z);
     this.invalidate();
   }
 
@@ -204,7 +252,8 @@ export class Viewport {
         const mesh = new THREE.Mesh(buffer.toGeometry(), this.ghostMaterial);
         mesh.renderOrder = 2;
         this.ghost.add(mesh);
-        this.outline.visible = false;
+        // The platform needs no outline, but a block does: a left click would break it.
+        if (hit && hit.position.y < 0) this.outline.visible = false;
       }
     }
     this.invalidate();
@@ -319,7 +368,8 @@ export class Viewport {
       look = ray.direction;
     }
     const { x, y, z } = hit?.position ?? {};
-    const name = hit ? `${x},${y},${z},${hit.face},${hit.height > 0.5},${look.map((v) => v.toFixed(1))}` : 'none';
+    // Where on a side the pointer is matters for slabs, for cogwheels and for the sign with the speed.
+    const name = hit ? `${x},${y},${z},${hit.face},${hit.at.map((v) => Math.round(v * 24))},${look.map((v) => v.toFixed(1))}` : 'none';
     if (name === this.hovered) return;
     this.hovered = name;
     this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';

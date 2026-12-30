@@ -12,3 +12,9 @@ dist/
 tools/registry-dump/build/
 tools/registry-dump/run/
 registry-dump.json
+
+# tools/kinetics-dump
+tools/kinetics-dump/build/
+tools/kinetics-dump/run/
+tools/kinetics-dump/libs/
+tools/kinetics-dump/*.json

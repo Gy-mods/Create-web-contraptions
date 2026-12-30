@@ -1,0 +1,27 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.152'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = '21.1.269'
+    runs {
+        // Mojang's own harness for automated tests: a server without players or world files.
+        record {
+            type = 'gameTestServer'
+            gameDirectory = file('run')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'minecraft'
+            systemProperty 'record.dir', projectDir.absolutePath
+        }
+    }
+    mods {
+        kineticsdump { sourceSet sourceSets.main }
+    }
+}
+
+dependencies {
+    // Create and the libraries inside its jar. See README.md.
+    compileOnly fileTree(dir: 'libs', include: '*.jar')
+}

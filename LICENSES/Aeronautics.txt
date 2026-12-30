@@ -1,7 +1,8 @@
-Two files in this repository follow the code of the Create Aeronautics mod (https://github.com/Creators-of-Aeronautics/Simulated-Project):
+These files follow the code of the Create Aeronautics mod (https://github.com/Creators-of-Aeronautics/Simulated-Project):
 
 - src/blocks/partsAeronautics.ts: where the moving parts of its machines go
 - tests/fixtures/aeronautics.json: the same positions, recorded from the mod's own renderers
+- src/kinetics/kinds.ts, src/kinetics/shapes.ts: how its blocks turn
 
 Only code was used. The mod's textures and models are "All Rights Reserved" and not in this repository.
 Create Aeronautics' code is available under this license:

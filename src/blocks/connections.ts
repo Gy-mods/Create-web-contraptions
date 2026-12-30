@@ -2,7 +2,7 @@
 import type { State } from '../model/blockstates';
 import {
   DIRECTIONS, DIRECTION_NAMES, DOWN, EAST, HORIZONTAL, NORTH, SOUTH, UP, WEST, axisOf, clockwise, counterClockwise, directionFromName,
-  directionsOf, opposite, type Axis, type Direction,
+  directionsOf, isPositive, opposite, type Axis, type Direction,
 } from '../model/directions';
 import type { Cell, Position } from '../world/world';
 import { keyOf, step } from '../world/world';
@@ -17,7 +17,7 @@ export interface Surroundings {
   squares?: Map<number, Square>;
 }
 
-type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'container' | 'pillar' | 'liquid' | 'auger' | 'nameplate' | 'none';
+type Kind = 'stairs' | 'wall' | 'fence' | 'pane' | 'gate' | 'pipe' | 'straight-pipe' | 'wire' | 'tripwire' | 'chorus' | 'rail' | 'chest' | 'ground' | 'container' | 'pillar' | 'liquid' | 'auger' | 'nameplate' | 'chain-drive' | 'none';
 
 const kinds = new WeakMap<Block, Kind>();
 
@@ -54,6 +54,7 @@ function classify(block: Block): Kind {
   if (/(^|_)pillar$/.test(path) && has('axis')) return 'pillar';
   if (/^minecraft:(water|lava)$/.test(id)) return 'liquid';
   if (has('section', 'middle') && has('axis')) return 'auger';
+  if (has('part', 'middle') && has('axis') && has('axis_along_first')) return 'chain-drive';
   if (has('position', 'middle') && has('facing')) return 'nameplate';
   return 'none';
 }
@@ -145,6 +146,8 @@ function connections(cell: Cell, p: Position, around: Surroundings): Record<stri
       }
       return state;
     }
+    case 'chain-drive':
+      return chainDriveState(cell, neighbour);
     case 'nameplate': {
       const [left, right] = [clockwise(facingOf(cell)), counterClockwise(facingOf(cell))].map((d) => {
         const n = neighbour(d);
@@ -210,6 +213,37 @@ function wallState(cell: Cell, p: Position, around: Surroundings, joins: (d: Dir
     post = aboveWall ? aboveWall.state.up === 'true' : !!above && !tall && !covered && /torch|lantern|sign|banner|head|skull|rod$/.test(above.block.path);
   } else if (n !== 'none' && n === s && e !== 'none' && e === w) post = aboveWall?.state.up === 'true';
   return { north: n, east: e, south: s, west: w, up: String(cell.block.property('up') ? post : false) };
+}
+
+/** The other axis, next to the block's own, along which a chain drive can join others. */
+const chainAxisOf = (axis: Axis, alongFirst: boolean): Axis => (alongFirst ? (axis === 'x' ? 'y' : 'x') : axis === 'z' ? 'y' : 'z');
+
+/** Chain drives in a row share one chain. A drive joins the first neighbour it finds and stays in that row. */
+function chainDriveState(cell: Cell, neighbour: (d: Direction) => Cell | undefined): Record<string, string> {
+  const axis = cell.state.axis as Axis;
+  let part = cell.state.part;
+  let alongFirst = cell.state.axis_along_first === 'true';
+  for (const d of DIRECTIONS) {
+    if (axisOf(d) === axis) continue;
+    const positive = isPositive(d);
+    const facesFirst = chainAxisOf(axis, true) === axisOf(d);
+    const other = neighbour(d);
+    if (!other || kindOf(other.block) !== 'chain-drive') {
+      if (facesFirst !== alongFirst || part === 'none') continue;
+      if (part === 'middle') part = positive ? 'end' : 'start';
+      else if ((part === 'start') === positive) part = 'none';
+      continue;
+    }
+    const { state } = other;
+    if (state.axis === axisOf(d)) continue;
+    if (state.part !== 'none' && chainAxisOf(state.axis as Axis, state.axis_along_first === 'true') !== axisOf(d)) continue;
+    if (part === 'none') {
+      part = positive ? 'start' : 'end';
+      alongFirst = facesFirst;
+    } else if (chainAxisOf(axis, alongFirst) !== axisOf(d)) continue;
+    if ((part === 'start') !== positive) part = 'middle';
+  }
+  return { part, axis_along_first: String(alongFirst) };
 }
 
 const REDSTONE = /^(redstone_(wire|torch|wall_torch|block|link)|repeater|comparator|observer|lever|target|daylight_detector|tripwire_hook|trapped_chest|lectern|detector_rail|lightning_rod|calibrated_sculk_sensor|sculk_sensor|(\w+_)?(button|pressure_plate)|analog_lever|pulse_\w+|powered_latch|powered_toggle_latch|redstone_contact|linked_transmitter|redstone_(inductor|accumulator))$/;

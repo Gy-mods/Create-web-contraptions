@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {
-  DIRECTION_NAMES, DOWN, UP, axisOf, clockwise, counterClockwise, nearestDirection, opposite, type Direction, type Vec3,
+  DIRECTION_NAMES, DOWN, UP, axisOf, clockwise, counterClockwise, isPositive, nearestDirection, opposite, type Direction, type Vec3,
 } from '../model/directions';
 import type { State } from '../model/blockstates';
 import type { Block } from './library';
@@ -164,10 +164,6 @@ export function horizontal(look: Readonly<Vec3>): Direction {
 /** The closest of all six directions. */
 export function nearestLook(look: Readonly<Vec3>): Direction {
   return nearestDirection(look[0], look[1], look[2]);
-}
-
-function isPositive(d: Direction): boolean {
-  return (d & 1) === 1;
 }
 
 /** View direction in sixteenths of a turn: 0 is south, 4 is west. */

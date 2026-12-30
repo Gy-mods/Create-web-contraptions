@@ -27,6 +27,11 @@ export function axisOf(d: Direction): Axis {
   return d < 2 ? 'y' : d < 4 ? 'z' : 'x';
 }
 
+/** True for the directions in which coordinates grow: up, south and east. */
+export function isPositive(d: Direction): boolean {
+  return (d & 1) === 1;
+}
+
 /** The two directions along an axis, negative one first. */
 export function directionsOf(axis: Axis): [Direction, Direction] {
   return axis === 'y' ? [DOWN, UP] : axis === 'z' ? [NORTH, SOUTH] : [WEST, EAST];

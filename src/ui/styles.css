@@ -176,7 +176,7 @@ code { font: 12px/1.4 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
   position: absolute;
   top: 16px;
   right: 16px;
-  width: 252px;
+  width: 268px;
   max-height: calc(100% - 130px);
   overflow-y: auto;
   padding: 10px 14px 14px;
@@ -226,9 +226,10 @@ code { font: 12px/1.4 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 
 .readings:empty { display: none; }
 .readings + .property { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.reading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .reading span { color: var(--muted); }
-.reading strong { font-variant-numeric: tabular-nums; text-align: right; }
+/* A long value moves to a line of its own instead of breaking in two. */
+.reading strong { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reading .is-slow { color: #6fe06f; }
 .reading .is-medium { color: #58b7ff; }
 .reading .is-fast { color: #f387f3; }

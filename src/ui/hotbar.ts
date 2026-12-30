@@ -60,7 +60,7 @@ export class Hotbar {
       button.setAttribute('aria-label', `Slot ${i + 1}: ${id ? this.nameOf(id) : 'empty'}`);
       button.title = id ? this.nameOf(id) : '';
       canvas.hidden = !id;
-      if (id) this.icons.draw(canvas, 'block', id, ICON);
+      if (id) this.icons.draw(canvas, 'block', id, ICON, true);
     });
     this.label.textContent = this.selected ? this.nameOf(this.selected) : 'Pick a block from the list';
   }

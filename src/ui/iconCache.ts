@@ -22,11 +22,11 @@ export class IconCache {
     this.queue.clear();
   }
 
-  /** Fills a canvas with an icon, now or within the next frames. */
-  draw(canvas: HTMLCanvasElement, kind: EntryKind, id: string, cssSize: number): void {
+  /** Fills a canvas with an icon: within the next frames, or `now` for the few that should never be late. */
+  draw(canvas: HTMLCanvasElement, kind: EntryKind, id: string, cssSize: number, now = false): void {
     const size = Math.min(128, Math.round(cssSize * (window.devicePixelRatio || 1)));
     if (canvas.width !== size || canvas.height !== size) canvas.width = canvas.height = size;
-    const known = this.images.get(keyOf(kind, id, size));
+    const known = now ? this.render(kind, id, size) : this.images.get(keyOf(kind, id, size));
     if (known) {
       this.queue.delete(canvas);
       canvas.getContext('2d')!.putImageData(known, 0, 0);

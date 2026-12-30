@@ -16,15 +16,26 @@ export interface InspectorActions {
 
 const round = (n: number): string => String(Math.round(n * 100) / 100);
 
+/** What the game asks for, and what it looks like here instead. */
+const NEEDS: Record<string, { off: string; on(speed: number): string }> = {
+  'Flowing water': { off: 'it needs flowing water', on: () => 'Turns as if water was flowing over it.' },
+  // Create's default: one RPM for every eight sails.
+  Sails: { off: 'it needs at least 8 sails', on: (speed) => `Turns as if it had ${speed * 8} sails.` },
+  'Someone to turn it': { off: 'you turn it by hand', on: () => 'Turns as if you kept turning it by hand.' },
+  Steam: { off: 'it needs steam from a boiler', on: () => 'Runs as if it had steam from a boiler.' },
+  Fuel: { off: 'it needs fuel', on: () => 'Runs as if it had fuel.' },
+};
+
 function textsFor({ block }: Cell, { role, needs }: Control): SpeedTexts {
   if (role === 'signal') {
     return /transmission/.test(block.path)
       ? { title: 'Redstone signal', effect: (v) => (v === 15 ? 'The cogwheel is disconnected from the shaft.' : v ? `The cogwheel turns ${round(1 - (v + 1) / 16)} times as fast as the shaft.` : 'The cogwheel turns as fast as the shaft.') }
       : { title: 'Redstone signal', effect: (v) => (v ? `The next chain drive turns ${round(1 + (v + 1) / 16)} times as fast.` : 'The next chain drive turns at the same speed.') };
   }
-  const way = (v: number): string => `Turns to the ${v > 0 ? 'left' : 'right'}, seen from the front.`;
-  if (role === 'controller') return { title: 'Speed for the cogwheel on top', effect: (v) => way(v).replace('Turns', 'The cogwheel turns') };
-  return { title: 'Speed', effect: (v) => (v ? way(v) : `Standing still. In the game it needs: ${needs?.toLowerCase() ?? 'power'}.`) };
+  if (role === 'controller') return { title: 'Speed for the cogwheel on top', effect: () => 'A large cogwheel on top turns at this speed, no matter how fast the shaft is.' };
+  const still = needs && NEEDS[needs];
+  if (still) return { title: 'Speed', effect: (v) => (v ? still.on(Math.abs(v)) : `Standing still. In the game ${still.off}.`) };
+  return { title: 'Speed', effect: (v) => `Turns to the ${v > 0 ? 'left' : 'right'}, seen from the front.` };
 }
 
 /** Shows the block last used with the wrench, or the one whose speed is being set. */

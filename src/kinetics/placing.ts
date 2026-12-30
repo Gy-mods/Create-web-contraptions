@@ -36,6 +36,7 @@ const LONGEST_POLE = 12;
 const LONGEST_BELT = 20;
 
 const isShaft = (path: string): boolean => /(^|_)shaft$/.test(path) && !/(^|_)(encased|gantry|engine)_|^(auger|copycat)_/.test(path);
+const isAuger = (path: string): boolean => /^auger_(shaft|cog)$/.test(path);
 /** Cogwheels proper, not machines that have one. */
 const isCogwheel = (path: string): boolean => /(^|_)cogwheel$/.test(path) && !/(^|_)encased_/.test(path);
 
@@ -81,13 +82,15 @@ export function snap(block: Block, click: Click, room: Room): { position: Positi
   const clicked = room.at(p);
   if (!clicked) return null;
 
-  if (isShaft(clicked.block.path) && (isShaft(block.path) || isCogwheel(block.path))) {
+  // Which blocks can stand in one line with the clicked one.
+  const inLine = isShaft(clicked.block.path) ? (path: string) => isShaft(path) || isCogwheel(path) : isAuger(clicked.block.path) ? isAuger : null;
+  if (inLine?.(block.path)) {
     const axis = clicked.state.axis as Axis;
     for (const d of byDistance(click, (d) => axisOf(d) === axis)) {
       let length = 1;
       while (length <= LONGEST_POLE) {
         const next = room.at(step(p, d, length));
-        if (!next || !(isShaft(next.block.path) || isCogwheel(next.block.path)) || next.state.axis !== axis) break;
+        if (!next || !inLine(next.block.path) || next.state.axis !== axis) break;
         length++;
       }
       const end = step(p, d, length);
@@ -156,6 +159,12 @@ export function align(block: Block, state: State, p: Position, { face, look }: C
     return { ...state, facing: DIRECTION_NAMES[isPositive(nearest) ? away : towards], axis_along_first: String(axisOf(face) === 'x') };
   }
 
+  if (kind.gate === 'two inputs') {
+    const side = shaftSide(p, DIRECTIONS, room);
+    if (side === null || axisOf(side) === axisOf(nearest)) return state;
+    return { ...face6(nearest), axis_along_first: String(axisOf(side) === 'x' || (axisOf(side) === 'y' && axisOf(nearest) === 'x')) };
+  }
+
   switch (kind.shape) {
     case 'along':
     case 'alongOrUpright': {
@@ -174,6 +183,7 @@ export function align(block: Block, state: State, p: Position, { face, look }: C
     case 'front':
       return face6(shaftSide(p, block.property('facing')?.values.includes('up') ? DIRECTIONS : AROUND, room));
     case 'back':
+    case 'swivel':
       return face6(flip(shaftSide(p, block.property('facing')?.values.includes('up') ? DIRECTIONS : AROUND, room)));
     case 'through': {
       if (/(^|_)press$/.test(path)) return face6(shaftSide(p, AROUND, room));
@@ -187,6 +197,10 @@ export function align(block: Block, state: State, p: Position, { face, look }: C
     }
     case 'bare':
       return /pump$/.test(path) ? face6(flip(shaftSide(p, DIRECTIONS, room))) : state;
+    case 'standing': {
+      const side = state.axis ? shaftSide(p, AROUND, room) : null;
+      return side === null ? state : { ...state, axis: axisOf(side) === 'x' ? 'z' : 'x' };
+    }
     case 'right': {
       const side = shaftSide(p, AROUND, room);
       return side === null ? state : face6(counterClockwise(side));
